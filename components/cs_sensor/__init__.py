@@ -19,6 +19,8 @@ from esphome.const import (
     CONF_RUN_DURATION,
     CONF_SENSOR,
     CONF_SLEEP_DURATION,
+    PLATFORM_ESP32,
+    PLATFORM_NRF52,
 )
 import esphome.final_validate as fv
 
@@ -324,8 +326,7 @@ CONFIG_SCHEMA = cv.All(
     ).extend(cv.COMPONENT_SCHEMA),
     _identity,
     _fits,
-    # nRF52 (#38) adds its clock and storage notes and lifts this.
-    cv.only_on_esp32,
+    cv.only_on([PLATFORM_ESP32, PLATFORM_NRF52]),
     # Asynchronous radio transmit (start_transmit_async) arrived in 2026.12.
     cv.require_esphome_version(2026, 12, 0),
 )

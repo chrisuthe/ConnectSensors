@@ -1,0 +1,149 @@
+# ConnectSensors contact sensor on a Heltec RadioCore RC52-62 (nRF52840 + SX1262
+# with a front-end module), US915, on a LiPo cell. No Wi-Fi, API or OTA: logs come
+# over USB.
+#
+# The same sensor as sensor-heltec-v3-deep-sleep.yaml (read that first), on nRF52:
+# - Sleep is ESPHome's timed deep_sleep, which on nRF52 idles the chip with its RAM
+#   kept. Nothing reboots: the sensor carries on where it stopped
+#   (components/cs_sensor/README.md, "Deep sleep").
+# - The reed switch and USER wake it through their GPIO interrupts; nRF52 has no
+#   wakeup_pin. The timer wakes it for the next heartbeat.
+# - The board has no clock that survives a reset, so every boot sends SYNC with
+#   TIME_UNSURE and its answer sets the clock.
+# - FEM_EN and VFEM_CTRL power the radio's front-end module. Heltec's board support
+#   holds both high from start-up and so does this file; with them low nothing is
+#   transmitted or heard.
+# - Flash over USB: `esphome run` touches the port at 1200 bps and uploads through
+#   the Adafruit bootloader. The bootloader and the SoftDevice stay in place. The
+#   touch is not seen while it sleeps: press USER or RESET first, then upload.
+#
+# Wiring: reed switch between P1.06 and GND.
+
+substitutions:
+  name: lora-door-rc52
+
+esphome:
+  name: ${name}
+  on_boot:
+    priority: 800
+    then:
+      - output.turn_on: fem_power
+      - output.turn_on: fem_enable
+      - output.turn_on: vbat_ctrl
+      - output.turn_off: gps_enable
+      - output.turn_off: sensor_power
+
+nrf52:
+  # Zephyr has no RC52 board. This one is also an nRF52840 with a 32 kHz crystal, USB
+  # and the ADC enabled, and it claims none of the pins used below.
+  board: croxel_cx1825
+  # The RC52 ships with the Adafruit bootloader and SoftDevice S140 6.1.1.
+  bootloader: adafruit_nrf52_sd140_v6
+  # Leaves the regulator as the bootloader set it.
+  dcdc: false
+  # Lets the 1200 bps touch reboot it into the bootloader; without it, every later
+  # upload needs a double press of RESET first.
+  dfu: true
+
+logger:
+  level: DEBUG
+
+external_components:
+  - source: github://chrisuthe/ConnectSensors@main
+    components: [cs_sensor]
+
+spi:
+  clk_pin: P0.25
+  mosi_pin: P0.22
+  miso_pin: P0.14
+
+sx126x:
+  id: lora
+  hw_version: sx1262
+  cs_pin: P0.13
+  rst_pin: P1.00
+  busy_pin: P0.24
+  dio1_pin: P0.11
+  rf_switch: true
+  tcxo_voltage: 1_8V
+  tcxo_delay: 5ms
+  modulation: LORA
+  frequency: 918.5MHz
+  bandwidth: 500_0kHz
+  spreading_factor: 9
+  coding_rate: CR_4_5
+  preamble_size: 8
+  sync_value: [0x14, 0x24]
+  crc_enable: true
+  pa_power: 20
+  rx_start: true
+
+deep_sleep:
+  id: sleeper
+  # No run_duration or sleep_duration: cs_sensor decides both.
+
+output:
+  - platform: gpio
+    id: fem_power
+    pin: P0.16
+  - platform: gpio
+    id: fem_enable
+    pin: P0.26
+  - platform: gpio
+    id: vbat_ctrl
+    pin: P0.04
+  - platform: gpio
+    id: gps_enable
+    pin: P1.09
+  - platform: gpio
+    id: sensor_power
+    pin: P0.12
+
+binary_sensor:
+  - platform: gpio
+    id: door
+    device_class: door
+    pin:
+      number: P1.06
+      mode:
+        input: true
+        pullup: true
+    filters:
+      - delayed_on_off: 50ms
+  - platform: gpio
+    id: pair_button
+    pin:
+      number: P1.10
+      inverted: true
+      mode:
+        input: true
+        pullup: true
+    filters:
+      - delayed_on_off: 20ms
+
+sensor:
+  - platform: adc
+    id: vbat
+    pin: P0.31
+    # 390k / 100k divider on the board, enabled by vbat_ctrl.
+    filters:
+      - multiply: 4.9
+    update_interval: 60s
+
+cs_sensor:
+  id: cs
+  radio_id: lora
+  region: US915
+  dev_eui: !secret cs_dev_eui
+  root_key: !secret cs_root_key
+  heartbeat: 60min
+  firmware_version: "0.1.0"
+  pairing_button: pair_button
+  battery_voltage: vbat
+  deep_sleep_id: sleeper
+  pairing_window: 60s
+  readings:
+    - channel: 0
+      kind: contact
+      binary_sensor: door
+      confirmed: true

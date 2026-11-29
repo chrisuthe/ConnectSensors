@@ -36,19 +36,26 @@ static constexpr const char *CS_SENSOR_VERSION = "0.1.0";
 
 class CSSensor;
 
-// 64-bit monotonic microseconds that carry on through a deep sleep, and Unix time
-// from the RTC.
+// 64-bit monotonic microseconds that carry on through a deep sleep, and Unix time:
+// from the RTC on ESP32, and counted from the last time set elsewhere.
 class PlatformClock : public Clock {
  public:
   uint64_t now_us() override;
   bool unix_time(uint32_t &out) override;
   void set_unix_time(uint32_t t) override;
+#ifdef USE_ESP32
   // Microseconds on the RTC, which keeps counting through deep sleep.
   static int64_t rtc_us();
+#endif
   void set_offset(uint64_t offset_us) { this->offset_us_ = offset_us; }
 
  protected:
   uint64_t offset_us_{0};
+#ifndef USE_ESP32
+  uint64_t unix_at_us_{0};
+  uint32_t unix_{0};
+  bool unix_set_{false};
+#endif
 };
 
 class PlatformRadio : public Radio {
@@ -191,7 +198,8 @@ class CSSensor : public Component
   void schedule_wake_(uint64_t wake_us);
   uint64_t glue_wake_us_() const;
   bool readings_ready_() const;
-  void maybe_sleep_(uint64_t now);
+  // True if it slept and came back, which only a sleep that keeps RAM does.
+  bool maybe_sleep_(uint64_t now);
   bool restore_warm_();
   void save_warm_();
 
