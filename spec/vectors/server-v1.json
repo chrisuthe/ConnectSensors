@@ -381,9 +381,9 @@
           "answer": true
         },
         {
-          "arrived_ms": 600001,
+          "arrived_ms": 1174001,
           "age_ms": 0,
-          "note": "after JOIN_MEMORY_MS: forgotten, so a later copy is a replay and not answered",
+          "note": "JOIN_MEMORY_MS after the latest transmission: forgotten, so a later copy is a replay and not answered",
           "result": "transmission",
           "counter": "duplicate",
           "answer": false

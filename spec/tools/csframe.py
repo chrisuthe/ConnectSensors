@@ -874,7 +874,10 @@ class UplinkCollector:
 
     def receive(self, frame: bytes, arrived_ms: int, age_ms: int = 0) -> dict[str, Any]:
         rx = arrived_ms - age_ms  # a federated copy was received age_ms before its event arrived
-        self.frames = {k: v for k, v in self.frames.items() if rx - v[0] < v[4]}
+        # A JOIN is remembered from its latest transmission, any other frame from its first
+        # (07 section 4.3): a press keeps a JOIN going past 10 minutes (04 section 4.5).
+        self.frames = {k: v for k, v in self.frames.items()
+                       if rx - (v[1] if v[4] == JOIN_MEMORY_MS else v[0]) < v[4]}
         key = frame_key(frame)
         f = self.frames.get(key)
         if f is not None and rx - f[1] < MERGE_WINDOW_MS:
@@ -2060,7 +2063,9 @@ def join_retransmission_vectors() -> dict:
              (2100, "a press retransmission 2.1 s after the answer: not answered, under the 4 s gap"),
              (4200, "answered again: 4 s since the last answer")]
     steps += [(t * 1000, "window retransmission: answered again, no count cap") for t in range(34, 600, 30)]
-    steps += [(600_001, "after JOIN_MEMORY_MS: forgotten, so a later copy is a replay and not answered")]
+    steps += [(steps[-1][0] + JOIN_MEMORY_MS + 1,
+               "JOIN_MEMORY_MS after the latest transmission: forgotten, so a later copy is a replay "
+               "and not answered")]
     col = UplinkCollector(0)
     seq = [{"arrived_ms": t, "age_ms": 0, "note": note, **col.receive(frame, t)} for t, note in steps]
     return {"join_memory_ms": JOIN_MEMORY_MS, "join_answer_gap_ms": JOIN_ANSWER_GAP_MS, "first_accepted": 0,

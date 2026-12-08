@@ -119,7 +119,19 @@ def test_join_answered_through_window() -> None:
     check(c.receive(j, 0)["answer"] is True, "first JOIN answered")
     for t in range(1, 20):  # every 30 s for nearly 10 minutes
         check(c.receive(j, t * 30_000)["answer"] is True, f"JOIN repeated at {t * 30} s answered")
-    check(c.receive(j, 600_001)["answer"] is False, "JOIN forgotten after 10 minutes: a replay")
+    check(c.receive(j, 570_000 + 600_001)["answer"] is False,
+          "JOIN forgotten 10 minutes after its latest copy: a replay")
+
+
+def test_join_memory_follows_latest_copy() -> None:
+    # A press at 590 s restarts the sensor's window: its repeats run past 600 s from the
+    # first copy, and are still answered (07 section 4, step 5; 04 section 4.5).
+    c = cf.UplinkCollector(0)
+    j = join(1)
+    times = [0, 4_000, 12_000, 30_000] + list(range(65_000, 590_000, 35_000)) + [590_000]
+    times += [590_000 + k * 35_000 for k in range(1, 18)]
+    answers = [c.receive(j, t)["answer"] for t in times]
+    check(all(answers), f"every repeat answered while the window lasts: {answers.count(False)} not")
 
 
 def test_join_answer_gap() -> None:

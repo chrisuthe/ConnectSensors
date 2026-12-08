@@ -184,9 +184,13 @@ than about 1.8 seconds in transit is taken for a retransmission; the cost is a
 redundant downlink sent while the sensor is not listening, and one of the 3
 answers of section 4, step 5.
 
-The server remembers each frame, a `JOIN` for 10 minutes and any other for 60
-seconds, after the first copy of its first
-transmission, which covers the whole retry schedule (08 section 5): when the
+The server remembers each frame other than `JOIN` for 60 seconds after the first
+copy of its first transmission, which covers the whole retry schedule (08
+section 5). It remembers a `JOIN` for 10 minutes after the first copy of its
+latest transmission: a press restarts the sensor's join window with the same
+`JOIN` (04 section 4.5), so the `JOIN` can be repeated for longer than 10
+minutes in all, and every repeat in the window must still be answered. It
+remembers when the
 current transmission's first copy was received (step 3) and how many times the
 frame was answered again (step 5). A frame it no longer remembers is not answered
 again. Copies of one transmission arrive within a few hundred milliseconds of
