@@ -10,9 +10,9 @@
 #include <cinttypes>
 #include <cmath>
 #include <cstring>
-#include <sys/time.h>
 
 #ifdef USE_ESP32
+#include <sys/time.h>
 #include <bootloader_random.h>
 #include <esp_attr.h>
 #include <esp_idf_version.h>
@@ -31,13 +31,23 @@ static constexpr uint64_t READINGS_WAIT_US = 5000000;  // longest wait for first
 static constexpr uint64_t MIN_SLEEP_US = 3000000;      // shorter waits stay awake
 static constexpr uint64_t NOTHING_PLANNED_SLEEP_US = 24ULL * 3600 * 1000000;
 static constexpr uint32_t RADIO_TX_TIMEOUT_MS = 1500;  // below the core's TX_TIMEOUT_US
+#ifdef USE_ESP32
 // The RTC is taken as set once it is past this (2025-01-01); a cold ESP32 starts at 1970.
 static constexpr uint32_t MIN_VALID_UNIX = 1735689600;
+#endif
+#ifdef USE_ZEPHYR
+// A sleep that ends more than this before its timer was ended by a wake request.
+// ESPHome sleeps in 1 s steps and a stray wake-up of the main thread costs one.
+static constexpr uint64_t WAKE_EARLY_US = 1500000;
+// Awake time after a sleep, for a debounce filter to deliver the edge that ended it.
+static constexpr uint64_t WAKE_SETTLE_US = 1000000;
+#endif
 
 // ======================================================================== platform
 
 uint64_t PlatformClock::now_us() { return monotonic_us() + this->offset_us_; }
 
+#ifdef USE_ESP32
 int64_t PlatformClock::rtc_us() {
   struct timeval tv;
   gettimeofday(&tv, nullptr);
@@ -58,6 +68,22 @@ void PlatformClock::set_unix_time(uint32_t t) {
   tv.tv_sec = time_t(t);
   settimeofday(&tv, nullptr);
 }
+#else
+// No clock survives a reset here, and the monotonic one runs through sleep, so Unix
+// time is the time last set plus the monotonic time since.
+bool PlatformClock::unix_time(uint32_t &out) {
+  if (!this->unix_set_)
+    return false;
+  out = this->unix_ + uint32_t((monotonic_us() - this->unix_at_us_) / 1000000);
+  return true;
+}
+
+void PlatformClock::set_unix_time(uint32_t t) {
+  this->unix_ = t;
+  this->unix_at_us_ = monotonic_us();
+  this->unix_set_ = true;
+}
+#endif
 
 ESPPreferenceObject &PreferenceStorage::pref_(Blob id, size_t len) {
   Slot &slot = this->slots_[uint8_t(id) & 7];
@@ -325,19 +351,21 @@ void CSSensor::setup() {
   if (this->deep_sleep_ != nullptr) {
     // Sleep only when this component says so (maybe_sleep_).
     this->deep_sleep_->prevent_deep_sleep();
+    // On Zephyr a sleep ends inside maybe_sleep_(), so setup() only runs on a boot.
     bool woke = false;
+    bool by_button = false;
 #ifdef USE_ESP32
     woke = esp_reset_reason() == ESP_RST_DEEPSLEEP;
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0)
+    by_button = esp_sleep_get_wakeup_causes() & (1u << ESP_SLEEP_WAKEUP_EXT1);
+#else
+    by_button = esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_EXT1;
+#endif
+#endif
     // A cold start, or a wake by a pin other than the wakeup_pin (ext1, the pairing
     // button), stays awake long enough to press the pairing button.
-#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0)
-    const bool by_ext1 = esp_sleep_get_wakeup_causes() & (1u << ESP_SLEEP_WAKEUP_EXT1);
-#else
-    const bool by_ext1 = esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_EXT1;
-#endif
-    if (!woke || by_ext1)
+    if (!woke || by_button)
       this->awake_until_us_ = this->started_us_ + uint64_t(this->pairing_window_ms_) * 1000;
-#endif
 #ifdef CS_SENSOR_WARM_STATE
     WarmBlock &b = *reinterpret_cast<WarmBlock *>(s_warm);
     if (woke && b.magic == WARM_BLOCK_MAGIC && b.size == sizeof(WarmBlock) && b.check == block_check(b) &&
@@ -726,18 +754,20 @@ void CSSensor::loop() {
   if (this->awake_until_us_ > after)
     wake = std::min(wake, this->awake_until_us_);  // the deep-sleep decision then
   this->schedule_wake_(wake);
-  this->maybe_sleep_(after);
+  // Back from a sleep, the next pass plans again from the new time.
+  if (this->maybe_sleep_(after))
+    return;
   if (!this->core_->hold())
     this->disable_loop();
 }
 
-void CSSensor::maybe_sleep_(uint64_t now) {
+bool CSSensor::maybe_sleep_(uint64_t now) {
 #ifdef USE_CS_SENSOR_DEEP_SLEEP
   if (this->deep_sleep_ == nullptr || !this->running_)
-    return;
+    return false;
   if (this->core_->hold() || this->tx_busy_ || this->button_down_ || this->button_event_ ||
       now < this->awake_until_us_)
-    return;
+    return false;
   // No wake just to compute the next epoch's tag ahead (08 section 3.2): it is
   // computed if a wake falls in the window, and otherwise when a frame needs it.
   uint64_t wake = std::min(this->core_->next_wake_us(false), this->glue_wake_us_());
@@ -746,16 +776,28 @@ void CSSensor::maybe_sleep_(uint64_t now) {
   if (wake == UINT64_MAX)
     wake = now + NOTHING_PLANNED_SLEEP_US;  // nothing planned: the wakeup pins do the rest
   if (wake <= now + MIN_SLEEP_US)
-    return;
+    return false;
   this->save_warm_();
   this->radio_.stop_receive();
   const uint64_t ms = std::min<uint64_t>((wake - now) / 1000, UINT32_MAX);
   ESP_LOGI(TAG, "Deep sleep for %" PRIu64 " s", ms / 1000);
   this->deep_sleep_->set_sleep_duration(uint32_t(ms));
   this->deep_sleep_->begin_sleep(true);
+#ifdef USE_ZEPHYR
+  // A timed sleep on Zephyr idles with RAM kept and returns here: on its timer, or
+  // early on a wake request, which a GPIO interrupt makes.
+  const uint64_t back = this->clock_.now_us();
+  const bool early = back + WAKE_EARLY_US < wake;
+  ESP_LOGI(TAG, "Woke from deep sleep after %" PRIu64 " s, %s", (back - now) / 1000000,
+           early ? "by a pin" : "by the timer");
+  // After every sleep: an edge in its last moments looks like the timer.
+  this->awake_until_us_ = back + WAKE_SETTLE_US;
+  return true;
+#endif
 #else
   (void) now;
 #endif
+  return false;
 }
 
 }  // namespace esphome::cs_sensor

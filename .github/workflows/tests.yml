@@ -163,6 +163,8 @@ jobs:
             config: examples/sensor-heltec-v3.yaml
           - name: sensor-heltec-v3-deep-sleep
             config: examples/sensor-heltec-v3-deep-sleep.yaml
+          - name: sensor-heltec-rc52
+            config: examples/sensor-heltec-rc52.yaml
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
