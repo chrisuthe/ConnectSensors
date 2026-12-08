@@ -359,7 +359,14 @@ static void test_frame_vectors() {
     const KeySet &keys = v.root ? root : session;
     Bytes pt = unhex(v.plaintext), frame(FRAME_MAX), tag = unhex(v.tag);
     size_t len = 0;
-    CHECK(seal_frame(keys, uint8_t(v.type), tag.data(), v.fcnt, pt.data(), pt.size(), frame.data(), len));
+    // A JOIN carries a hint in the clear (02 section 11.1): seal it with the vector's.
+    Bytes hint;
+    if (v.type == T_JOIN) {
+      Bytes w = unhex(v.frame);
+      hint.assign(w.begin() + FRAME_HEADER + 1, w.begin() + FRAME_HEADER + 1 + w[FRAME_HEADER]);
+    }
+    CHECK(seal_frame(keys, uint8_t(v.type), tag.data(), v.fcnt, pt.data(), pt.size(), frame.data(), len,
+                     hint.data(), hint.size()));
     frame.resize(len);
     CHECK(hex(frame) == v.frame);
     FrameHeader h;
@@ -373,6 +380,63 @@ static void test_frame_vectors() {
     wire[wire.size() - 1] ^= 0x80;
     CHECK(open_frame(keys, wire.data(), wire.size(), h, back.data(), back_len) == OpenResult::BAD_MIC);
   }
+  // JOIN hints (02 section 11.1): the core builds csframe's hint and seals it into the JOIN.
+  for (const auto &v : JOIN_HINT_VECTORS) {
+    uint8_t h[JOIN_HINT_MAX];
+    size_t n = make_join_hint(v.profile, v.label, h);
+    CHECK(hex(Bytes(h, h + n)) == v.hint);
+    Bytes pt = unhex(v.plaintext), tag = unhex(v.tag), frame(FRAME_MAX);
+    size_t len = 0;
+    CHECK(seal_frame(root, T_JOIN, tag.data(), v.fcnt, pt.data(), pt.size(), frame.data(), len, h, n));
+    frame.resize(len);
+    CHECK(hex(frame) == v.frame);
+    FrameHeader fh;
+    Bytes back(PAYLOAD_MAX);
+    size_t back_len = 0;
+    CHECK(open_frame(root, frame.data(), frame.size(), fh, back.data(), back_len) == OpenResult::OK);
+    back.resize(back_len);
+    CHECK(back == pt && fh.type == T_JOIN);
+  }
+  {
+    uint8_t h[JOIN_HINT_MAX];
+    std::string long_label(40, 'x');
+    CHECK(make_join_hint("ESPHOME", long_label.c_str(), h) == JOIN_HINT_MAX && h[7] == ' ' && h[29] == 'x');
+    CHECK(make_join_hint("ESPHOME", "a\tb\x7f", h) == 12 && std::memcmp(h, "ESPHOME a?b?", 12) == 0);
+    CHECK(make_join_hint(std::string(30, 'A').c_str(), "door", h) == 30 && h[29] == 'A');
+    CHECK(make_join_hint(std::string(31, 'A').c_str(), "door", h) == 0);
+    CHECK(make_join_hint("CS.CONTACT-1", "", h) == 12);
+
+    // A hint only on a JOIN, and at most 30 bytes.
+    Bytes pt(33, 0), frame(FRAME_MAX + 8), tag(TAG_LEN, 0);
+    size_t len = 0;
+    CHECK(!seal_frame(root, T_DATA, tag.data(), 1, pt.data(), 1, frame.data(), len, h, 1));
+    Bytes big_hint(JOIN_HINT_MAX + 1, 'x');
+    CHECK(!seal_frame(root, T_JOIN, tag.data(), 1, pt.data(), 33, frame.data(), len, big_hint.data(),
+                      big_hint.size()));
+
+    // open_frame: a bad hint_len, a frame shorter than the hint claims, or a hint byte
+    // outside 0x20-0x7E is malformed; a changed hint byte fails the MIC.
+    const Bytes good = unhex(JOIN_HINT_VECTORS[2].frame);  // "ESPHOME lora-door-rc52"
+    FrameHeader fh;
+    Bytes back(FRAME_MAX);
+    size_t back_len = 0;
+    for (uint8_t bad : {uint8_t(31), uint8_t(255)}) {
+      Bytes w = good;
+      w[FRAME_HEADER] = bad;
+      CHECK(open_frame(root, w.data(), w.size(), fh, back.data(), back_len) == OpenResult::BAD_FRAME);
+    }
+    Bytes shrt(good.begin(), good.begin() + FRAME_HEADER + 1 + good[FRAME_HEADER] + FRAME_MIC);
+    CHECK(open_frame(root, shrt.data(), shrt.size(), fh, back.data(), back_len) == OpenResult::BAD_FRAME);
+    for (uint8_t bad : {uint8_t(0x1B), uint8_t(0x0A), uint8_t(0x7F), uint8_t(0xC3)}) {
+      Bytes w = good;
+      w[FRAME_HEADER + 1 + 8] = bad;
+      CHECK(open_frame(root, w.data(), w.size(), fh, back.data(), back_len) == OpenResult::BAD_FRAME);
+    }
+    Bytes flipped = good;
+    flipped[FRAME_HEADER + 2] ^= 0x01;
+    CHECK(open_frame(root, flipped.data(), flipped.size(), fh, back.data(), back_len) == OpenResult::BAD_MIC);
+  }
+
   // Out of range lengths are refused before any crypto (02 section 3).
   Bytes big(PAYLOAD_MAX + 1, 0), frame(FRAME_MAX + 8);
   size_t len;
@@ -618,6 +682,8 @@ struct Rig {
     std::memcpy(this->cfg.dev_eui, eui.data(), 8);
     std::memcpy(this->cfg.k_root, k.data(), 16);
     this->cfg.heartbeat_minutes = 30;
+    // The vector JOIN's hint (spec/vectors frame-v1.json).
+    this->cfg.join_hint_len = uint8_t(make_join_hint("CS.CONTACT-1", "Front door", this->cfg.join_hint));
   }
 
   // A power-on: RAM state goes, storage and the RTC (unless lost) stay.
@@ -2423,9 +2489,9 @@ static void test_deep_sleep_unpaired_and_lost_session() {
 }
 
 static void test_airtime_window_is_an_hour() {
-  // A JOIN (95 ms) spent late in a minute against a 100 ms budget.
+  // A JOIN (119 ms with its 23-byte hint) spent late in a minute against a 150 ms budget.
   Rig rig;
-  rig.cfg.airtime_budget_us = 100000;
+  rig.cfg.airtime_budget_us = 150000;
   rig.boot();
   rig.clock.now = 3600 * S + 59 * S;
   rig.random.keys.push_back(Bytes(32, 0x11));

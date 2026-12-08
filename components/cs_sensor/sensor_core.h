@@ -26,6 +26,7 @@ constexpr size_t FRAME_MIN = 23;
 constexpr size_t FRAME_MAX = 86;
 constexpr size_t PAYLOAD_MAX = 64;
 constexpr size_t READINGS_MAX = PAYLOAD_MAX - 1;  // after uflags
+constexpr size_t JOIN_HINT_MAX = 30;              // a JOIN's readable hint (02 section 11.1)
 
 enum FrameType : uint8_t {
   T_DATA = 0x1,
@@ -83,11 +84,17 @@ struct FrameHeader {
   uint32_t fcnt;
 };
 
-// Builds a whole frame into out (FRAME_HEADER + len + FRAME_MIC bytes). The
-// direction byte of the nonce follows the type. False if len is out of range.
+// Builds a whole frame into out (FRAME_HEADER + len + FRAME_MIC bytes; a JOIN adds
+// hint_len and the hint, 02 section 11.1). The direction byte of the nonce follows the
+// type. False if len is out of range, or for a hint on another type or over JOIN_HINT_MAX.
 bool seal_frame(const KeySet &keys, uint8_t type, const uint8_t tag[TAG_LEN], uint32_t fcnt,
-                const uint8_t *plaintext, size_t len, uint8_t *out, size_t &out_len);
-// Structural checks (02 section 3), then the MIC. Writes the plaintext.
+                const uint8_t *plaintext, size_t len, uint8_t *out, size_t &out_len, const uint8_t *hint = nullptr,
+                size_t hint_len = 0);
+// A JOIN's hint (02 section 11.1): the profile, or the profile, a space and the label,
+// cut to JOIN_HINT_MAX bytes; each label byte outside 0x20-0x7E becomes '?'. A profile
+// over JOIN_HINT_MAX bytes gives no hint. Returns the hint's length.
+size_t make_join_hint(const char *profile, const char *label, uint8_t out[JOIN_HINT_MAX]);
+// Structural checks (02 sections 3 and 11.1), then the MIC. Writes the plaintext.
 enum class OpenResult : uint8_t { OK, BAD_FRAME, BAD_MIC };
 OpenResult open_frame(const KeySet &keys, const uint8_t *frame, size_t len, FrameHeader &hdr, uint8_t *plaintext,
                       size_t &pt_len);
@@ -282,6 +289,9 @@ struct SensorConfig {
   uint8_t k_root[16]{};
   // From the device profile; SET_HEARTBEAT overrides it (08 section 4.2).
   uint16_t heartbeat_minutes{60};
+  // Sent in the clear in every JOIN (02 section 11.1); make_join_hint builds it.
+  uint8_t join_hint[JOIN_HINT_MAX]{};
+  uint8_t join_hint_len{0};
   bool has_firmware_version{false};
   uint8_t firmware_version[3]{};
   // 1% of an hour (01 section 5).
