@@ -1,7 +1,9 @@
 # Design note: `cs_sensor` on nRF52, first board Heltec RC52-L62
 
-Status: **draft for review** (2026-12-08). Part of #38 (sensor firmware phase 3) in
-the #39 epic. Branch `client/heltecRC52`.
+Status: **implemented** (2026-12-08) on branch `client/heltecRC52`, on top of the
+earlier port in `chrisuthe/task/run-cs-sensor-on-nrf52-and-flash-the-heltec-rc52`;
+paired over LoRa on power alone with `ha-dev`. Part of #38 (sensor firmware phase 3)
+in the #39 epic. The approved draft follows unchanged.
 
 ## 1. Why
 

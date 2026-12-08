@@ -17,7 +17,9 @@ Early development: the spec is a draft and nothing is ready for real deployments
   section 4.1).
 - **Sensor (`cs_sensor`):** working on ESP32 (Heltec V3). It pairs, sends confirmed
   state changes and deep-sleeps. Its key work (tags, the pairing key exchange) runs
-  in slices of about 4 ms per loop pass, so it never blocks ESPHome's loop. It builds for nRF52; hardware testing is next
+  in slices of about 4 ms per loop pass, so it never blocks ESPHome's loop. On nRF52
+  it runs on the Heltec RC52, where it pairs over LoRa alone and shows pairing and
+  button feedback on the LED; current and battery life are not measured yet
   ([#38](https://github.com/chrisuthe/ConnectSensors/issues/38)).
 - **Network server:** the Home Assistant integration
   ([connect-sensors-ha](https://github.com/chrisuthe/connect-sensors-ha)),

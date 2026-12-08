@@ -136,6 +136,44 @@ the counter jumps. A paired sensor then sends one confirmed uplink with
 
 Its answer sets the clock, and `TIME_UNSURE` clears from the next uplink.
 
+### Triggers
+
+Each is an ordinary ESPHome automation under `cs_sensor:`. The first six are the
+user feedback of 08 section 11; after each, the sensor stays awake 4 s so an LED
+pattern or a beep plays out before it sleeps.
+
+| Trigger | When |
+|---|---|
+| `on_pairing_started` | A short press while unpaired sends `JOIN` |
+| `on_paired` | The key exchange finished |
+| `on_pairing_failed` | `JOIN` or the exchange got no answer |
+| `on_factory_reset` | The button was held 10 s |
+| `on_button_answered` | The uplink a press while paired sent was answered |
+| `on_button_unanswered` | That uplink was not answered after its retries (about a minute) |
+| `on_sleep` | The radio is asleep and the chip sleeps next |
+| `on_wake` | Back from a sleep that kept RAM (nRF52 only) |
+
+```yaml
+cs_sensor:
+  # ...
+  on_paired:
+    - script.stop: led_pairing
+    - script.execute: led_paired   # three quick blinks
+  on_sleep:
+    - output.turn_off: led
+```
+
+On ESP32 `on_sleep` is the last thing before a reboot, so only actions that finish
+at once (an `output.turn_off`) take effect there; a `delay` never ends. The feedback
+of a press belongs to the uplink that press sent, not to one already in flight.
+`examples/sensor-heltec-rc52.yaml` has the full set of LED patterns.
+
+**Pairing it again.** Remove the device in Home Assistant first, then press the
+button: its next uplink brings `LEAVE`, and it returns to unpaired by itself. A
+factory reset before the removal leaves the server holding a session the sensor no
+longer has; the server then answers no `JOIN` until it forgets the device (48 hours,
+or at once if it is removed after it went unreachable).
+
 ### nRF52
 
 `examples/sensor-heltec-rc52.yaml` is the nRF52 example (Heltec RadioCore RC52-62,
@@ -168,6 +206,9 @@ nRF52840 + SX1262). The component is the same; these parts differ from ESP32:
 - **A warning at every wake.** ESPHome logs that `cs_sensor` "took a long time for
   an operation", because the sleep runs inside the component's loop. It is
   harmless.
+- **Key work.** On the RC52 the JOIN key pair takes 50 to 53 ms in 12 or 13 slices,
+  the Ed25519 tag 54 ms in 13 and the key exchange's shared secret 135 ms in 32;
+  the longest slice is 4.5 ms. The debug log gives each job's time and slices.
 
 **Battery readings without a battery.** `battery_voltage` reports whatever the
 board's divider sees. With no cell fitted, a Heltec V3 on USB reads close to 0 V,
@@ -370,9 +411,8 @@ Where the spec is silent or ambiguous, the core takes the conservative reading:
 - Flash wear on nRF52 from counter reservation: not measured. The write rate is
   the one in "Flash wear".
 - Channel activity detection before transmitting (08 section 4.3, a SHOULD).
-- Key times on nRF52 (#38): on the RC52 the JOIN key pair takes 50 to 53 ms in
-  12 or 13 slices and the Ed25519 tag 54 ms in 13, longest slice 4.5 ms. The key
-  exchange's shared secret is not measured yet. All key work is sliced; the debug
-  log gives each job's time, slices and longest slice.
-- User feedback on an LED (08 section 11). The events are logged; there is no
-  automation trigger yet.
+- Whether Zephyr's GPIO interrupts on nRF52 use GPIOTE IN channels or PORT/SENSE
+  while asleep, and what that costs in sleep current (#38).
+- An nRF52 example for the Seeed XIAO nRF52840 + Wio-SX1262 (#38).
+- The radio listener still takes `on_packet(const std::vector<uint8_t> &, ...)`;
+  ESPHome warns that this form goes in 2027.6.0 in favour of `std::span`.
