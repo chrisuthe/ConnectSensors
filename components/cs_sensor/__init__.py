@@ -34,6 +34,7 @@ CONF_ROOT_KEY = "root_key"
 CONF_PAIRING_CODE = "pairing_code"
 CONF_PROFILE = "profile"
 CONF_BATTERY = "battery"
+CONF_CHARGING = "charging"
 CONF_FIRMWARE_VERSION = "firmware_version"
 CONF_PAIRING_BUTTON = "pairing_button"
 CONF_DEEP_SLEEP_ID = "deep_sleep_id"
@@ -128,6 +129,7 @@ NUMERIC_KINDS = {
 # Safety and security changes go confirmed (03 section 5, 08 section 4.1).
 CONFIRMED_BY_DEFAULT = {"contact", "motion", "leak", "tamper"}
 BATTERY_CHANNEL = 0xFF
+CHARGING_KIND = 0x0B  # on BATTERY_CHANNEL only (03 section 5)
 READINGS_MAX = 63  # sensor_core.h: PAYLOAD_MAX - uflags
 STATE_SLOTS = 16  # sensor_core.h
 FIRMWARE_READING_SIZE = 2 + 1 + 3
@@ -297,6 +299,8 @@ def _fits(config):
         entries.append((BATTERY_CHANNEL, 0x07, [CONF_BATTERY]))
     if CONF_BATTERY_VOLTAGE in config:
         entries.append((BATTERY_CHANNEL, 0x42, [CONF_BATTERY_VOLTAGE]))
+    if CONF_CHARGING in config:
+        entries.append((BATTERY_CHANNEL, CHARGING_KIND, [CONF_CHARGING]))
     for channel, kind, path in entries:
         if (channel, kind) in seen:
             raise cv.Invalid(f"Channel {channel} already has a reading of this kind", path=path)
@@ -330,6 +334,7 @@ CONFIG_SCHEMA = cv.All(
             ),
             cv.Optional(CONF_BATTERY): cv.use_id(sensor.Sensor),
             cv.Optional(CONF_BATTERY_VOLTAGE): cv.use_id(sensor.Sensor),
+            cv.Optional(CONF_CHARGING): cv.use_id(binary_sensor.BinarySensor),
             cv.Optional(CONF_FIRMWARE_VERSION): _firmware_version,
             cv.Optional(CONF_PAIRING_BUTTON): cv.use_id(binary_sensor.BinarySensor),
             cv.Optional(CONF_DEEP_SLEEP_ID): cv.use_id(deep_sleep.DeepSleepComponent),
@@ -464,6 +469,10 @@ async def to_code(config):
     if CONF_BATTERY_VOLTAGE in config:
         s = await cg.get_variable(config[CONF_BATTERY_VOLTAGE])
         cg.add(var.add_sensor_reading(s, BATTERY_CHANNEL, 0x42, 1000.0, False, 0, -1.0))
+    # Unlike battery, a change of charging state reports while the sensor is awake.
+    if CONF_CHARGING in config:
+        bs = await cg.get_variable(config[CONF_CHARGING])
+        cg.add(var.add_binary_reading(bs, BATTERY_CHANNEL, CHARGING_KIND, False, 0))
 
     for r in config[CONF_READINGS]:
         interval = r[CONF_MIN_INTERVAL].total_milliseconds
