@@ -792,15 +792,15 @@ void SensorCore::finish_exchange_(const uint8_t shared[32]) {
 
 // ---- public API
 
-void SensorCore::begin() {
+void SensorCore::begin(bool boot) {
   this->load_();
   this->time_sure_ = false;  // 08 section 3.1: until a downlink is accepted since boot
   if (this->state_ == PairingState::PAIRED) {
     // 08 section 9: HEARTBEAT_CONFIRMED, or SYNC without a clock, with firmware_version.
     this->boot_uplink_ = true;
     this->schedule_heartbeat_(this->clock_.now_us());
-  } else if (this->state_ == PairingState::UNPAIRED && this->config_.join_window_at_boot) {
-    // 04 section 4.5: a boot, not a wake (resume() never gets here).
+  } else if (boot && this->state_ == PairingState::UNPAIRED && this->config_.join_window_at_boot) {
+    // 04 section 4.5: a boot, not a wake.
     this->open_join_window_(this->clock_.now_us());
   }
 }
@@ -1175,6 +1175,12 @@ void SensorCore::start_next_(uint64_t now) {
     return;
   switch (this->state_) {
     case PairingState::JOINING:
+      if (this->want_join_ && now >= this->join_window_end_us_) {
+        // 04 section 4.5: a JOIN still waiting (for airtime) when its window ends is not sent.
+        this->want_join_ = false;
+        this->join_failed_();
+        return;
+      }
       if (this->want_join_ && this->build_(Purpose::JOIN, true, now))
         this->want_join_ = false;
       return;
@@ -1482,15 +1488,19 @@ void SensorCore::finish_answered_(uint64_t now) {
   }
 }
 
+void SensorCore::join_failed_() {
+  // 04 sections 4.4 and 4.5: the window ended unanswered; discard the key pair and
+  // wait for the button again.
+  this->wipe_ephemeral_();
+  this->state_ = PairingState::UNPAIRED;
+  this->emit_(SensorEvent::PAIRING_FAILED);
+}
+
 void SensorCore::finish_undelivered_(uint64_t now) {
   this->phase_ = Phase::IDLE;
   switch (this->cur_.purpose) {
     case Purpose::JOIN:
-      // 04 sections 4.4 and 4.5: the window ended unanswered; discard the key pair and
-      // wait for the button again.
-      this->wipe_ephemeral_();
-      this->state_ = PairingState::UNPAIRED;
-      this->emit_(SensorEvent::PAIRING_FAILED);
+      this->join_failed_();
       return;
     case Purpose::SESSION_FIRST:
       // 04 section 4.3: pairing fails, keeping the root floor.

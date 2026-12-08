@@ -385,7 +385,9 @@ class SensorCore {
 
   // Loads stored state and reserves a counter block (08 section 9). Call once after
   // a power-on or reset, after setting the initial state readings.
-  void begin();
+  // boot is false after a wake whose warm state could not be resumed: everything a
+  // boot does but the join window, which a wake never opens (04 section 4.5).
+  void begin(bool boot = true);
   // Deep sleep. suspend() snapshots an idle core and is false while hold() is true.
   // After the wake, resume() takes the place of begin(); it is false, and the caller
   // must call begin() instead, if the snapshot is invalid, does not match storage,
@@ -536,6 +538,7 @@ class SensorCore {
   void finish_answered_(uint64_t now);
   void finish_undelivered_(uint64_t now);
   void open_join_window_(uint64_t now);
+  void join_failed_();
   void finish_unconfirmed_();
   void schedule_heartbeat_(uint64_t now);
   uint64_t cap_heartbeat_(uint64_t at) const;

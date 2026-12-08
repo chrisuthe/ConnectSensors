@@ -365,6 +365,7 @@ void CSSensor::setup() {
     bool by_button = false;
 #ifdef USE_ESP32
     woke = esp_reset_reason() == ESP_RST_DEEPSLEEP;
+    this->woke_ = woke;
 #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0)
     by_button = esp_sleep_get_wakeup_causes() & (1u << ESP_SLEEP_WAKEUP_EXT1);
 #else
@@ -775,7 +776,8 @@ void CSSensor::loop() {
     if (!this->warm_) {
       for (auto &src : this->readings_)
         src.boot(now);
-      this->core_->begin();
+      // A wake whose warm state was lost still opens no join window (04 section 4.5).
+      this->core_->begin(!this->woke_);
     }
     ESP_LOGI(TAG, "%s, %s", this->warm_ ? "Woke from deep sleep" : "Started",
              this->core_->state() == PairingState::PAIRED ? "paired" : "not paired");

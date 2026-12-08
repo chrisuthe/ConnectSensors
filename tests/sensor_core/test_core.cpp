@@ -722,7 +722,7 @@ struct Rig {
       CHECK(this->core->set_state(r));
     if (snap && this->core->resume(w))
       return true;
-    this->core->begin();
+    this->core->begin(false);  // as the platform does after a wake
     return false;
   }
 
@@ -1515,6 +1515,21 @@ static void test_wake_opens_no_window() {
   CHECK(rig.radio.sent.size() == n);
 }
 
+static void test_refused_wake_opens_no_window() {
+  // A wake whose warm state the core refused boots it, but is still no boot (04 section
+  // 4.5): no join window, so an unpaired sensor does not join at every wake.
+  Rig rig;
+  rig.cfg.join_window_at_boot = true;
+  rig.boot();
+  rig.run(700 * S);
+  const size_t n = rig.radio.sent.size();
+  rig.core.reset(new SensorCore(rig.cfg, rig.clock, rig.radio, rig.storage, rig.random));
+  rig.core->begin(false);
+  CHECK(rig.core->state() == PairingState::UNPAIRED && !rig.core->join_window_open());
+  rig.run(3600 * S);
+  CHECK(rig.radio.sent.size() == n);
+}
+
 static void test_press_restarts_window() {
   Rig rig;
   const uint64_t t0 = rig.clock.now;
@@ -1609,6 +1624,22 @@ static void test_window_end_during_exchange() {
   CHECK(rig.in_rx1(first, server.downlink(fcnt_of(first), V_TIME + 600)) == DownlinkResult::ACCEPT);
   CHECK(rig.core->state() == PairingState::PAIRED);
   CHECK(!rig.saw(SensorEvent::PAIRING_FAILED));
+}
+
+static void test_window_ends_before_join_sent() {
+  // A JOIN waiting for airtime when its window ends is never sent (04 section 4.5): the
+  // pairing fails, and nothing holds the board awake.
+  Rig rig;
+  rig.cfg.airtime_budget_us = 50000;  // under one JOIN
+  rig.boot();
+  rig.core->short_press();
+  rig.run(599 * S);
+  CHECK(rig.core->state() == PairingState::JOINING && rig.radio.sent.empty());
+  rig.run(10 * S);
+  CHECK(rig.core->state() == PairingState::UNPAIRED && rig.saw(SensorEvent::PAIRING_FAILED));
+  CHECK(!rig.core->hold() && !rig.core->join_window_open());
+  rig.run(3 * 3600 * S);
+  CHECK(rig.radio.sent.empty());
 }
 
 static void test_window_restart_new_join() {
@@ -2890,11 +2921,13 @@ int main() {
   test_no_window_when_paired();
   test_window_after_factory_reset();
   test_wake_opens_no_window();
+  test_refused_wake_opens_no_window();
   test_press_restarts_window();
   test_press_mashing();
   test_window_answer_pairs();
   test_window_end_during_exchange();
   test_window_restart_new_join();
+  test_window_ends_before_join_sent();
   test_time_unsure_and_sync();
   test_lost_contact();
   test_commands();
