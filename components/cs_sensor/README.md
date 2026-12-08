@@ -26,9 +26,29 @@ switch on GPIO6 and PRG as the pairing button.
 3. Give the code to the server. For the development server:
    `python3 devtools/cs_testserver.py --key <proxy key> --device CS:1:... --state pairings.json`,
    with a [proxy](../cs_proxy/README.md) running.
-4. Flash the sensor and press the pairing button near the proxy. The server logs
-   `JOIN`, `KEY_EXCHANGE`, the first session uplink and `PAIRED`, then every
-   uplink decrypted.
+4. Flash the sensor near the proxy. Unpaired, it opens a join window at power-on
+   (below); press the pairing button to open another. The server logs `JOIN`,
+   `KEY_EXCHANGE`, the first session uplink and `PAIRED`, then every uplink
+   decrypted.
+
+### Join window and hint
+
+An unpaired sensor sends `JOIN` only in a join window (04 section 4.5). One opens
+at power-on, when a factory reset completes, and on a short press. For 10 minutes
+the sensor repeats the same `JOIN`: on the 4, 12 and 30 s retry schedule, then
+every 30 to 40 s, until it is answered. A press while the `JOIN` is unanswered
+restarts the 10 minutes and, if the last transmission ended 4 s or more before,
+repeats the `JOIN` at once; it never makes a new key pair. A wake from deep sleep
+is not a power-on and opens no window. So the code can be entered before or after
+the sensor is powered, and a sensor left unpaired stops transmitting after 10
+minutes.
+
+Each `JOIN` carries a hint in the clear (02 section 11.1): the profile id, a space
+and the device's name (`friendly_name`, else `name`), cut to 30 bytes, with each
+byte outside printable ASCII sent as `?`. Home Assistant shows it before it has the
+code, so the user can tell which device to add. Anyone in range can read it during
+a join window too: choose a name you are happy to broadcast. The `dev_eui` stays
+hidden. The hint is unverified until the code's key checks the frame.
 
 ### Configuration
 
@@ -45,7 +65,7 @@ cs_sensor:
   battery_voltage: batt_volts  # optional sensor, in volts; both ride on heartbeats only
   pairing_button: pair_btn     # binary sensor: short press pairs, 10 s hold resets
   deep_sleep_id: sleeper       # optional; see "Deep sleep"
-  pairing_window: 60s          # deep sleep: awake this long after a reset or a button wake
+  pairing_window: 60s          # deep sleep: awake this long after a reset or a button wake (not the join window)
   max_sleep: 15min             # deep sleep: optional cap, so polled sensors get read
   readings:
     - channel: 0
@@ -97,7 +117,9 @@ With `deep_sleep_id`, `cs_sensor` decides when to sleep and for how long, so the
 `deep_sleep` component must have no `run_duration` or `sleep_duration`. It stays
 awake while the core holds (transmitting, RX1 and RX2, retries, work to send),
 while the pairing button is down, and for `pairing_window` after a reset or a
-wake by an `esp32_ext1_wakeup` pin (the pairing button). Otherwise it sleeps
+wake by an `esp32_ext1_wakeup` pin (the pairing button). A join window needs no
+`pairing_window`: the core holds through the `JOIN`'s repeats for its 10 minutes,
+so the sensor stays awake on its own. Otherwise it sleeps
 until the core's next timer (the heartbeat), a reading's `min_interval`, or
 `max_sleep`, whichever comes first. Wake it on the reading inputs with
 `deep_sleep`'s `wakeup_pin` (`wakeup_pin_mode: INVERT_WAKEUP` for a contact, so
@@ -144,9 +166,9 @@ pattern or a beep plays out before it sleeps.
 
 | Trigger | When |
 |---|---|
-| `on_pairing_started` | A short press while unpaired sends `JOIN` |
+| `on_pairing_started` | A join window opened (power-on, factory reset or a short press while unpaired), or a press restarted it |
 | `on_paired` | The key exchange finished |
-| `on_pairing_failed` | `JOIN` or the exchange got no answer |
+| `on_pairing_failed` | The join window ended with `JOIN` unanswered, or the first session uplink got no answer |
 | `on_factory_reset` | The button was held 10 s |
 | `on_button_answered` | The uplink a press while paired sent was answered |
 | `on_button_unanswered` | That uplink was not answered after its retries (about a minute) |
@@ -171,8 +193,9 @@ of a press belongs to the uplink that press sent, not to one already in flight.
 **Pairing it again.** Remove the device in Home Assistant first, then press the
 button: its next uplink brings `LEAVE`, and it returns to unpaired by itself. A
 factory reset before the removal leaves the server holding a session the sensor no
-longer has; the server then answers no `JOIN` until it forgets the device (48 hours,
-or at once if it is removed after it went unreachable).
+longer has. The reset opens a join window, and the server shows that `JOIN` as a
+known device asking to pair again; it pairs once the user confirms (07 section
+11.1).
 
 ### nRF52
 
@@ -296,7 +319,8 @@ Tests: [`tests/sensor_core`](../../tests/sensor_core), run with
   `PAIRED` with every exit 04 section 4.3 defines (an unanswered first session
   uplink, a restart, a session downlink that makes it `PAIRED`), the `JOIN`,
   `KEY_EXCHANGE` and first-session-uplink exchange, the pairing button (04
-  section 4.5), `LEAVE`, and the factory reset.
+  section 4.5) and the join window, the `JOIN` hint (02 section 11.1), `LEAVE`, and
+  the factory reset.
 - **Pairing code (04 section 3):** builds the `CS:1:...` string, so firmware can
   print its own code.
 

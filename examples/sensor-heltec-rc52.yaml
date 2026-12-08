@@ -158,9 +158,13 @@ script:
   - id: led_pairing
     mode: restart
     then:
-      - while:
-          condition:
-            lambda: "return true;"
+      # A factory reset opens a join window at once: let the reset's light finish first.
+      - wait_until:
+          not:
+            script.is_running: led_reset
+      # 30 seconds of blinking, not the join window's 10 minutes; each press restarts it.
+      - repeat:
+          count: 30
           then:
             - output.turn_on: led
             - delay: 500ms

@@ -1,5 +1,6 @@
 #include "cs_sensor.h"
 
+#include "esphome/core/application.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 
@@ -346,6 +347,12 @@ void CSSensor::setup() {
     this->sx127x_->register_listener(this);
 #endif
 
+  // 02 section 11.1: every JOIN names the profile and this device, so the server can
+  // show it before the code is entered. An empty name's c_str() may be null.
+  const auto &friendly = App.get_friendly_name();
+  const auto &name = App.get_name();
+  const char *label = !friendly.empty() ? friendly.c_str() : !name.empty() ? name.c_str() : nullptr;
+  this->config_.join_hint_len = uint8_t(make_join_hint(this->profile_, label, this->config_.join_hint));
   this->core_ = std::make_unique<SensorCore>(this->config_, this->clock_, this->radio_, this->storage_, this->random_);
   this->core_->on_event = [this](SensorEvent e) { this->on_event_(e); };
 
