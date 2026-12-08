@@ -277,7 +277,7 @@ def command(cmd_id: int, args: bytes = b"") -> bytes:
 KINDS = {
     0x01: ("contact", "B"), 0x02: ("motion", "B"), 0x03: ("leak", "B"), 0x04: ("tamper", "B"),
     0x05: ("vibration", "B"), 0x06: ("binary", "B"), 0x07: ("battery_percent", "B"),
-    0x08: ("button", "B"), 0x09: ("enum", "B"), 0x0A: ("percent", "B"),
+    0x08: ("button", "B"), 0x09: ("enum", "B"), 0x0A: ("percent", "B"), 0x0B: ("charging", "B"),
     0x40: ("temperature", "h"), 0x41: ("humidity", "H"), 0x42: ("battery_voltage", "H"),
     0x43: ("illuminance", "H"), 0x44: ("distance", "H"), 0x45: ("pressure", "H"),
     0x46: ("co2", "H"), 0x47: ("moisture", "H"), 0x48: ("voltage", "H"),
@@ -1529,6 +1529,7 @@ def payload_vectors() -> dict:
         ("negative_temperature", [(0x01, 0x40, -1250)]),
         ("unknown_temperature", [(0x00, 0x40, -32768)]),
         ("battery_and_firmware", [(0xFF, 0x07, 88), (0xFF, 0x42, 2950), (0xFF, 0xC2, bytes([1, 2, 0]))]),
+        ("battery_charging", [(0xFF, 0x07, 72), (0xFF, 0x0B, 1)]),
         ("button_long", [(0x00, 0x08, 3)]),
         ("water_counter", [(0x00, 0x82, 123456)]),
         ("text", [(0x02, 0xC1, "hi".encode())]),
