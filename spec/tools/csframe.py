@@ -847,6 +847,8 @@ class UplinkCounter:
 MERGE_WINDOW_MS = 2000      # copies of one transmission (07 section 4, step 3)
 FRAME_MEMORY_MS = 60000     # covers the sensor's retry schedule (08 section 5)
 MAX_ANSWERS_AGAIN = 3       # one per sensor retry
+JOIN_MEMORY_MS = 600_000    # a JOIN repeats through a join window (04 section 4.5, 07 section 4)
+JOIN_ANSWER_GAP_MS = 4_000  # ... and is answered again at most this often, with no count cap
 
 
 def frame_key(frame: bytes) -> bytes:
@@ -860,12 +862,13 @@ class UplinkCollector:
 
     def __init__(self, first: int, seen: Iterable[int] = ()):
         self.counter = UplinkCounter(first, seen)
-        # key -> [first transmission rx_ms, current transmission rx_ms, answered again]; not persisted
+        # key -> [first transmission rx_ms, current transmission rx_ms, answered again, last answered rx_ms,
+        #         memory ms, replay]; not persisted
         self.frames: dict[bytes, list[int]] = {}
 
     def receive(self, frame: bytes, arrived_ms: int, age_ms: int = 0) -> dict[str, Any]:
         rx = arrived_ms - age_ms  # a federated copy was received age_ms before its event arrived
-        self.frames = {k: v for k, v in self.frames.items() if rx - v[0] < FRAME_MEMORY_MS}
+        self.frames = {k: v for k, v in self.frames.items() if rx - v[0] < v[4]}
         key = frame_key(frame)
         f = self.frames.get(key)
         if f is not None and rx - f[1] < MERGE_WINDOW_MS:
@@ -874,9 +877,12 @@ class UplinkCollector:
         if h is None:
             raise ValueError("not a v1 frame")
         counter = self.counter.offer(h.fcnt)
+        join = h.ftype == T_JOIN
         if f is None:
             # A duplicate of a frame no longer remembered is a replay: never answered again.
-            f = self.frames[key] = [rx, rx, MAX_ANSWERS_AGAIN if counter == "duplicate" else 0]
+            replay = counter == "duplicate"
+            f = self.frames[key] = [rx, rx, MAX_ANSWERS_AGAIN if replay else 0, None,
+                                    JOIN_MEMORY_MS if join else FRAME_MEMORY_MS, replay]
         else:
             f[1] = rx
         # Whether an answer can still make RX2 is not modelled; every answer counts toward the cap.
@@ -884,9 +890,15 @@ class UplinkCollector:
         if h.ftype in (T_DATA_CONFIRMED, T_HEARTBEAT_CONFIRMED, T_JOIN, T_SYNC):
             if counter in ("accept", "accept_late"):
                 answer = True
+            elif counter == "duplicate" and join:
+                # A JOIN repeated through a join window: answered while remembered, at
+                # most once per JOIN_ANSWER_GAP_MS (07 section 4, step 5).
+                answer = not f[5] and (f[3] is None or rx - f[3] >= JOIN_ANSWER_GAP_MS)
             elif counter == "duplicate" and f[2] < MAX_ANSWERS_AGAIN:
                 f[2] += 1
                 answer = True
+        if answer:
+            f[3] = rx
         return {"result": "transmission", "counter": counter, "answer": answer}
 
 

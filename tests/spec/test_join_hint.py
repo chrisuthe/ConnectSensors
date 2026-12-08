@@ -104,6 +104,34 @@ def test_sensor_pairing_hint() -> None:
     check(cf.join_hint_of(f) == b"ESPHOME door", "SensorPairing.join carries the hint")
 
 
+def test_join_answered_through_window() -> None:
+    check(cf.JOIN_MEMORY_MS == 600_000 and cf.JOIN_ANSWER_GAP_MS == 4_000, "JOIN answer constants")
+    c = cf.UplinkCollector(0)
+    j = join(1)
+    check(c.receive(j, 0)["answer"] is True, "first JOIN answered")
+    for t in range(1, 20):  # every 30 s for nearly 10 minutes
+        check(c.receive(j, t * 30_000)["answer"] is True, f"JOIN repeated at {t * 30} s answered")
+    check(c.receive(j, 600_001)["answer"] is False, "JOIN forgotten after 10 minutes: a replay")
+
+
+def test_join_answer_gap() -> None:
+    c = cf.UplinkCollector(0)
+    j = join(1)
+    c.receive(j, 0)
+    check(c.receive(j, 2_100)["answer"] is False, "a transmission under 4 s after the answer is not answered")
+    check(c.receive(j, 4_200)["answer"] is True, "answered once 4 s have passed")
+
+
+def test_other_types_keep_three_answers() -> None:
+    c = cf.UplinkCollector(0)
+    d = cf.seal(KEYS, cf.T_DATA_CONFIRMED, TAG1, 1, b"\x00")
+    answers = [c.receive(d, t)["answer"] for t in (0, 5_000, 15_000, 35_000, 50_000)]
+    check(answers == [True, True, True, True, False], f"DATA_CONFIRMED answers {answers}")
+    c2 = cf.UplinkCollector(0)
+    c2.receive(d, 0)
+    check(c2.receive(d, 61_000)["answer"] is False, "DATA_CONFIRMED forgotten after 60 s")
+
+
 def main() -> int:
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):

@@ -188,6 +188,10 @@ def join_hint() -> None:
     frame = cs.seal(keys, cs.T_JOIN, cs.bootstrap_tag(keys.k_dev_tag, 1), 1, b"" + bytes(32), hint)
     assert cs.join_hint_of(frame) == hint
     assert cs.open_frame(keys, frame)[1] == b"" + bytes(32)
+    collector = cs.UplinkCollector(0)
+    assert collector.receive(frame, 0)["answer"] is True
+    assert collector.receive(frame, 90_000)["answer"] is True  # through a join window (07 section 4)
+    assert (cs.JOIN_MEMORY_MS, cs.JOIN_ANSWER_GAP_MS) == (600_000, 4_000)
     print("ok   JOIN hint")
 
 

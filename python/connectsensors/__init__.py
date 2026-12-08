@@ -37,7 +37,9 @@ from ._csframe import (  # noqa: E402
     EPOCH_SECONDS,
     FRAME_MEMORY_MS,
     HEADER_LEN,
+    JOIN_ANSWER_GAP_MS,
     JOIN_HINT_MAX,
+    JOIN_MEMORY_MS,
     JOIN_STALL_RETRANSMISSIONS,
     KINDS,
     M_DOWNLINK,
@@ -294,6 +296,8 @@ __all__ = [
     "MERGE_WINDOW_MS",
     "FRAME_MEMORY_MS",
     "MAX_ANSWERS_AGAIN",
+    "JOIN_MEMORY_MS",
+    "JOIN_ANSWER_GAP_MS",
     "frame_key",
     # 09 federation: encoding and message schemas
     "cbor",
