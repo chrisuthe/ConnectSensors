@@ -179,6 +179,18 @@ def stall_after_sent() -> None:
     print("ok   stall counted after SENT")
 
 
+def join_hint() -> None:
+    """02 section 11.1: the readable hint in a JOIN, from the installed package."""
+    assert cs.JOIN_HINT_MAX == 30
+    hint = cs.join_hint("CS.CONTACT-1", "Front door")
+    assert hint == b"CS.CONTACT-1 Front door"
+    keys = cs.keys_from(bytes(range(16)), bytes.fromhex("c5c5000000000001"))
+    frame = cs.seal(keys, cs.T_JOIN, cs.bootstrap_tag(keys.k_dev_tag, 1), 1, b"" + bytes(32), hint)
+    assert cs.join_hint_of(frame) == hint
+    assert cs.open_frame(keys, frame)[1] == b"" + bytes(32)
+    print("ok   JOIN hint")
+
+
 def proxy_side() -> None:
     # A server's SERVER_STATUS opens and is accepted on the exported proxy side.
     key, pid, boot = bytes(16), bytes.fromhex("348518fffe000001"), 99
@@ -282,6 +294,7 @@ def main() -> int:
     persist_uplink_counter()
     command_acks()
     stall_after_sent()
+    join_hint()
     proxy_side()
     federation()
     print(f"connectsensors {cs.__version__}: API tests passed")

@@ -31,6 +31,8 @@ jobs:
         run: python3 -I tests/esphome/check_transmitter_frames.py
       - name: Frames match an independent AES-CCM and HKDF
         run: python3 -I tests/spec/test_independent_crypto.py
+      - name: JOIN hint and JOIN answers
+        run: python3 -I tests/spec/test_join_hint.py
 
   proxy-core:
     name: Proxy core unit tests

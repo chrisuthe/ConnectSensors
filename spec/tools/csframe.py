@@ -50,6 +50,7 @@ MAX_FRAME = HEADER_LEN + MAX_PAYLOAD + MIC_LEN
 EPOCH_SECONDS = 3600
 TAG_LEN = 8
 TAG_BLOCK = 64  # one bootstrap tag block per counter reservation block (02 sections 6.1 and 8.2)
+JOIN_HINT_MAX = 30  # a JOIN is 56 + hint bytes, so the longest is MAX_FRAME (02 section 11.1)
 
 T_DATA = 0x1
 T_DATA_CONFIRMED = 0x2
@@ -165,12 +166,45 @@ def header(ftype: int, ftag: bytes, fcnt: int) -> bytes:
     return bytes([MAGIC, (VERSION << 4) | ftype]) + ftag + struct.pack(">I", fcnt)
 
 
-def seal(keys: DeviceKeys, ftype: int, ftag: bytes, fcnt: int, plaintext: bytes) -> bytes:
+def join_hint(profile: str, label: str = "") -> bytes:
+    """The readable hint a JOIN carries (02 section 11.1): the profile id, then a space
+    and the label cut to fit. A label byte outside 0x20-0x7E becomes '?'. A profile
+    longer than JOIN_HINT_MAX gives no hint: cut short, it could name another profile."""
+    p = profile.encode("ascii", "replace")
+    if len(p) > JOIN_HINT_MAX:
+        return b""
+    if not label or len(p) + 1 >= JOIN_HINT_MAX:
+        return p
+    lab = bytes(b if 0x20 <= b <= 0x7E else 0x3F for b in label.encode("utf-8"))
+    return (p + b" " + lab)[:JOIN_HINT_MAX]
+
+
+def join_hint_of(frame: bytes) -> bytes | None:
+    """The hint of a well-formed JOIN, without keys; None for any other frame, or a JOIN
+    whose hint_len is over JOIN_HINT_MAX or does not fit the frame (02 section 11.1).
+    The hint is unverified until a root key set verifies the MIC."""
+    if header_error(frame) is not None or frame[1] & 0x0F != T_JOIN:
+        return None
+    n = frame[HEADER_LEN]
+    if n > JOIN_HINT_MAX or len(frame) < HEADER_LEN + 1 + n + 1 + MIC_LEN:
+        return None
+    return frame[HEADER_LEN + 1:HEADER_LEN + 1 + n]
+
+
+def seal(keys: DeviceKeys, ftype: int, ftag: bytes, fcnt: int, plaintext: bytes, hint: bytes = b"") -> bytes:
+    """A whole frame. A JOIN always carries hint_len and the hint, which are covered by
+    the MIC but not encrypted (02 sections 7 and 11.1); other types take no hint."""
     if not 1 <= len(plaintext) <= MAX_PAYLOAD:
         raise ValueError("payload length out of range")
-    hdr = header(ftype, ftag, fcnt)
+    if ftype != T_JOIN and hint:
+        raise ValueError("only a JOIN carries a hint")
+    if len(hint) > JOIN_HINT_MAX:
+        raise ValueError("hint too long")
+    aad = header(ftype, ftag, fcnt)
+    if ftype == T_JOIN:
+        aad += bytes([len(hint)]) + hint
     d = DIR_DOWN if is_downlink(ftype) else DIR_UP
-    return hdr + AESCCM(keys.k_enc, tag_length=MIC_LEN).encrypt(nonce(keys.dev_eui, fcnt, d), plaintext, hdr)
+    return aad + AESCCM(keys.k_enc, tag_length=MIC_LEN).encrypt(nonce(keys.dev_eui, fcnt, d), plaintext, aad)
 
 
 @dataclass
@@ -208,10 +242,16 @@ def open_frame(keys: DeviceKeys, frame: bytes) -> tuple[ParsedHeader, bytes]:
         raise ValueError(err)
     h = parse_header(frame)
     assert h is not None
+    aad_len = HEADER_LEN
+    if h.ftype == T_JOIN:
+        hint = join_hint_of(frame)
+        if hint is None:
+            raise ValueError("bad join hint")
+        aad_len += 1 + len(hint)
     d = DIR_DOWN if is_downlink(h.ftype) else DIR_UP
     try:
-        pt = AESCCM(keys.k_enc, tag_length=MIC_LEN).decrypt(nonce(keys.dev_eui, h.fcnt, d), frame[HEADER_LEN:],
-                                                            frame[:HEADER_LEN])
+        pt = AESCCM(keys.k_enc, tag_length=MIC_LEN).decrypt(nonce(keys.dev_eui, h.fcnt, d), frame[aad_len:],
+                                                            frame[:aad_len])
     except InvalidTag:
         raise ValueError("MIC check failed") from None
     return h, pt
@@ -440,11 +480,11 @@ class SensorPairing:
         self.joining: tuple[int, bytes] | None = None  # (JOIN fcnt, ephemeral private key)
         self.last_fcnt: int | None = None  # the most recent uplink, which a downlink must answer
 
-    def join(self, fcnt: int, priv: bytes) -> bytes:
+    def join(self, fcnt: int, priv: bytes, hint: bytes = b"") -> bytes:
         self.joining = (fcnt, priv)
         self.state, self.last_fcnt = "JOINING", fcnt
         return seal(self.root, T_JOIN, bootstrap_tag(self.root.k_dev_tag, fcnt), fcnt,
-                    bytes([UF_TIME_UNSURE]) + x25519_pub(priv))
+                    bytes([UF_TIME_UNSURE]) + x25519_pub(priv), hint)
 
     def uplink(self, ftype: int, fcnt: int, unix_time: int, plaintext: bytes) -> bytes:
         """A session uplink, in SESSION or PAIRED."""
