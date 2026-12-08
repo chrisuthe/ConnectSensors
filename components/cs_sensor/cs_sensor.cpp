@@ -31,6 +31,8 @@ static constexpr uint64_t READINGS_WAIT_US = 5000000;  // longest wait for first
 static constexpr uint64_t MIN_SLEEP_US = 3000000;      // shorter waits stay awake
 static constexpr uint64_t NOTHING_PLANNED_SLEEP_US = 24ULL * 3600 * 1000000;
 static constexpr uint32_t RADIO_TX_TIMEOUT_MS = 1500;  // below the core's TX_TIMEOUT_US
+// Awake time after a feedback event, for its automation (an LED pattern) to play out.
+static constexpr uint64_t FEEDBACK_HOLD_US = 4000000;
 #ifdef USE_ESP32
 // The RTC is taken as set once it is past this (2025-01-01); a cold ESP32 starts at 1970.
 static constexpr uint32_t MIN_VALID_UNIX = 1735689600;
@@ -613,7 +615,40 @@ void CSSensor::on_event_(SensorEvent e) {
       ESP_LOGE(TAG, "Uplink counter exhausted; the sensor stops transmitting");
       this->status_set_error();
       break;
+    case SensorEvent::BUTTON_ANSWERED:
+      ESP_LOGI(TAG, "Button press answered");
+      break;
+    case SensorEvent::BUTTON_UNANSWERED:
+      ESP_LOGW(TAG, "Button press unanswered");
+      break;
   }
+  GlueEvent g;
+  switch (e) {
+    case SensorEvent::PAIRING_STARTED:
+      g = GlueEvent::PAIRING_STARTED;
+      break;
+    case SensorEvent::PAIRED:
+      g = GlueEvent::PAIRED;
+      break;
+    case SensorEvent::PAIRING_FAILED:
+      g = GlueEvent::PAIRING_FAILED;
+      break;
+    case SensorEvent::FACTORY_RESET:
+      g = GlueEvent::FACTORY_RESET;
+      break;
+    case SensorEvent::BUTTON_ANSWERED:
+      g = GlueEvent::BUTTON_ANSWERED;
+      break;
+    case SensorEvent::BUTTON_UNANSWERED:
+      g = GlueEvent::BUTTON_UNANSWERED;
+      break;
+    default:
+      return;
+  }
+  this->event_callbacks_.call(g);
+  // Stay awake while the feedback plays out; this only ever extends the time.
+  this->awake_until_us_ = std::max(this->awake_until_us_, this->clock_.now_us() + FEEDBACK_HOLD_US);
+  this->enable_loop_soon_any_context();
 }
 
 // Key work timings, to check on a device that none of it blocks the loop for long.
@@ -779,6 +814,7 @@ bool CSSensor::maybe_sleep_(uint64_t now) {
     return false;
   this->save_warm_();
   this->radio_.stop_receive();
+  this->event_callbacks_.call(GlueEvent::SLEEP);
   const uint64_t ms = std::min<uint64_t>((wake - now) / 1000, UINT32_MAX);
   ESP_LOGI(TAG, "Deep sleep for %" PRIu64 " s", ms / 1000);
   this->deep_sleep_->set_sleep_duration(uint32_t(ms));

@@ -135,7 +135,7 @@ jobs:
           python -c "import importlib.metadata as m, json; print('esphome commit:', json.loads(m.distribution('esphome').read_text('direct_url.json'))['vcs_info']['commit_id'])"
       - name: Validate
         run: |
-          tests/esphome/prepare.sh build examples/*.yaml tests/esphome/proxy-sx127x.yaml
+          tests/esphome/prepare.sh build examples/*.yaml tests/esphome/proxy-sx127x.yaml tests/esphome/sensor-triggers.yaml
           for config in build/*.yaml; do
             [ "$(basename "$config")" = secrets.yaml ] && continue
             echo "::group::$config"
@@ -165,6 +165,8 @@ jobs:
             config: examples/sensor-heltec-v3-deep-sleep.yaml
           - name: sensor-heltec-rc52
             config: examples/sensor-heltec-rc52.yaml
+          - name: sensor-triggers
+            config: tests/esphome/sensor-triggers.yaml
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7

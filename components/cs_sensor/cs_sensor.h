@@ -5,8 +5,10 @@
 // preferences, the clock and deep sleep. Everything platform-specific is in the
 // "platform" section of cs_sensor.cpp.
 
+#include "esphome/core/automation.h"
 #include "esphome/core/component.h"
 #include "esphome/core/defines.h"
+#include "esphome/core/helpers.h"
 #include "esphome/core/preferences.h"
 
 #include "esphome/components/binary_sensor/binary_sensor.h"
@@ -35,6 +37,18 @@ namespace esphome::cs_sensor {
 static constexpr const char *CS_SENSOR_VERSION = "0.1.0";
 
 class CSSensor;
+
+// What YAML automations can act on: the user feedback of 08 section 11, and sleep.
+enum class GlueEvent : uint8_t {
+  PAIRING_STARTED,
+  PAIRED,
+  PAIRING_FAILED,
+  FACTORY_RESET,
+  BUTTON_ANSWERED,
+  BUTTON_UNANSWERED,
+  SLEEP,  // the radio is asleep; the chip sleeps next
+  WAKE,   // back from a sleep that kept RAM (nRF52)
+};
 
 // 64-bit monotonic microseconds that carry on through a deep sleep, and Unix time:
 // from the RTC on ESP32, and counted from the last time set elsewhere.
@@ -164,6 +178,7 @@ class CSSensor : public Component
 #endif
   void set_pairing_window(uint32_t ms) { this->pairing_window_ms_ = ms; }
   void set_max_sleep(uint32_t ms) { this->max_sleep_ms_ = ms; }
+  template<typename F> void add_event_callback(F &&cb) { this->event_callbacks_.add(std::forward<F>(cb)); }
 
   void set_uplink_counter_sensor(sensor::Sensor *s) { this->uplink_counter_sensor_ = s; }
   void set_undelivered_sensor(sensor::Sensor *s) { this->undelivered_sensor_ = s; }
@@ -251,6 +266,7 @@ class CSSensor : public Component
   uint32_t pairing_window_ms_{60000};
   uint32_t max_sleep_ms_{0};
   uint64_t awake_until_us_{0};
+  CallbackManager<void(GlueEvent)> event_callbacks_;
 
   // Diagnostics
   sensor::Sensor *uplink_counter_sensor_{nullptr};
@@ -263,6 +279,16 @@ class CSSensor : public Component
   int last_state_published_{-1};
   int64_t last_counter_published_{-1};
   int last_undelivered_published_{-1};
+};
+
+class EventTrigger : public Trigger<> {
+ public:
+  EventTrigger(CSSensor *parent, GlueEvent which) {
+    parent->add_event_callback([this, which](GlueEvent e) {
+      if (e == which)
+        this->trigger();
+    });
+  }
 };
 
 }  // namespace esphome::cs_sensor
