@@ -100,7 +100,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.4.0
+      - uses: astral-sh/setup-uv@v10.4.2
       # Builds the sdist and wheel, installs the wheel into a clean Python 3.13 venv
       # and runs the public API smoke test against it.
       - run: tests/package/check.sh dist
