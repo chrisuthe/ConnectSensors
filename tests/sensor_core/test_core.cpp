@@ -405,6 +405,11 @@ static void test_frame_vectors() {
     CHECK(make_join_hint(std::string(30, 'A').c_str(), "door", h) == 30 && h[29] == 'A');
     CHECK(make_join_hint(std::string(31, 'A').c_str(), "door", h) == 0);
     CHECK(make_join_hint("CS.CONTACT-1", "", h) == 12);
+    // 29 bytes of profile leave no room for a space and a label (csframe.join_hint).
+    CHECK(make_join_hint(std::string(29, 'A').c_str(), "door", h) == 29);
+    // Profile bytes outside 0x20-0x7E become '?' too, one per byte.
+    CHECK(make_join_hint("ES\x01P", "", h) == 4 && std::memcmp(h, "ES?P", 4) == 0);
+    CHECK(make_join_hint("K\303\274", "", h) == 3 && std::memcmp(h, "K??", 3) == 0);
 
     // A hint only on a JOIN, and at most 30 bytes.
     Bytes pt(33, 0), frame(FRAME_MAX + 8), tag(TAG_LEN, 0);

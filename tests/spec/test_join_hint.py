@@ -61,6 +61,9 @@ def test_hint_format() -> None:
 def test_hint_non_ascii() -> None:
     check(cf.join_hint("ESPHOME", "Küche") == b"ESPHOME K??che", "UTF-8 bytes become '?'")
     check(cf.join_hint("ESPHOME", "a\tb\x7f") == b"ESPHOME a?b?", "control bytes become '?'")
+    check(cf.join_hint("ES\x01P") == b"ES?P", "a control byte in the profile becomes '?'")
+    check(cf.join_hint("K\u00fc") == b"K??", "each UTF-8 byte of the profile becomes '?'")
+    check(cf.join_hint("A" * 29, "door") == b"A" * 29, "29-byte profile: no room for a space and a label")
 
 
 def test_join_round_trip() -> None:

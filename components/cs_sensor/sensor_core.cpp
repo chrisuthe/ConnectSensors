@@ -127,17 +127,20 @@ bool seal_frame(const KeySet &keys, uint8_t type, const uint8_t tag[TAG_LEN], ui
 }
 
 size_t make_join_hint(const char *profile, const char *label, uint8_t out[JOIN_HINT_MAX]) {
+  auto readable = [](char c) {
+    const uint8_t b = uint8_t(c);
+    return b >= 0x20 && b <= 0x7E ? b : uint8_t('?');
+  };
   size_t n = std::strlen(profile);
   if (n > JOIN_HINT_MAX)
     return 0;
-  std::memcpy(out, profile, n);
-  if (label == nullptr || label[0] == '\0' || n == JOIN_HINT_MAX)
+  for (size_t i = 0; i < n; i++)
+    out[i] = readable(profile[i]);
+  if (label == nullptr || label[0] == '\0' || n + 1 >= JOIN_HINT_MAX)
     return n;
   out[n++] = ' ';
-  for (const char *c = label; *c != '\0' && n < JOIN_HINT_MAX; c++) {
-    const uint8_t b = uint8_t(*c);
-    out[n++] = b >= 0x20 && b <= 0x7E ? b : '?';
-  }
+  for (const char *c = label; *c != '\0' && n < JOIN_HINT_MAX; c++)
+    out[n++] = readable(*c);
   return n;
 }
 

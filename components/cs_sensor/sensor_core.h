@@ -91,7 +91,7 @@ bool seal_frame(const KeySet &keys, uint8_t type, const uint8_t tag[TAG_LEN], ui
                 const uint8_t *plaintext, size_t len, uint8_t *out, size_t &out_len, const uint8_t *hint = nullptr,
                 size_t hint_len = 0);
 // A JOIN's hint (02 section 11.1): the profile, or the profile, a space and the label,
-// cut to JOIN_HINT_MAX bytes; each label byte outside 0x20-0x7E becomes '?'. A profile
+// cut to JOIN_HINT_MAX bytes; each byte outside 0x20-0x7E becomes '?'. A profile
 // over JOIN_HINT_MAX bytes gives no hint. Returns the hint's length.
 size_t make_join_hint(const char *profile, const char *label, uint8_t out[JOIN_HINT_MAX]);
 // Structural checks (02 sections 3 and 11.1), then the MIC. Writes the plaintext.

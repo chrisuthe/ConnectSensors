@@ -168,15 +168,18 @@ def header(ftype: int, ftag: bytes, fcnt: int) -> bytes:
 
 def join_hint(profile: str, label: str = "") -> bytes:
     """The readable hint a JOIN carries (02 section 11.1): the profile id, then a space
-    and the label cut to fit. A label byte outside 0x20-0x7E becomes '?'. A profile
+    and the label cut to fit. Each UTF-8 byte outside 0x20-0x7E becomes '?'. A profile
     longer than JOIN_HINT_MAX gives no hint: cut short, it could name another profile."""
-    p = profile.encode("ascii", "replace")
+    p = _readable(profile)
     if len(p) > JOIN_HINT_MAX:
         return b""
     if not label or len(p) + 1 >= JOIN_HINT_MAX:
         return p
-    lab = bytes(b if 0x20 <= b <= 0x7E else 0x3F for b in label.encode("utf-8"))
-    return (p + b" " + lab)[:JOIN_HINT_MAX]
+    return (p + b" " + _readable(label))[:JOIN_HINT_MAX]
+
+
+def _readable(text: str) -> bytes:
+    return bytes(b if 0x20 <= b <= 0x7E else 0x3F for b in text.encode("utf-8"))
 
 
 def join_hint_of(frame: bytes) -> bytes | None:
