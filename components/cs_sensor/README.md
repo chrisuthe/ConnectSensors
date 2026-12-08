@@ -42,6 +42,7 @@ cs_sensor:
   firmware_version: "1.0.0"    # optional, sent in the first heartbeat after boot
   battery: batt_percent        # optional sensor, 0-100 %, or
   battery_voltage: batt_volts  # optional sensor, in volts; both ride on heartbeats only
+  charging: on_usb             # optional binary sensor, on while the battery charges
   pairing_button: pair_btn     # binary sensor: short press pairs, 10 s hold resets
   deep_sleep_id: sleeper       # optional; see "Deep sleep"
   pairing_window: 60s          # deep sleep: awake this long after a reset or a button wake
@@ -68,8 +69,11 @@ cs_sensor:
   validation warns about for numeric kinds), and `min_interval` has passed
   since that reading last caused a frame. Every frame carries the full state.
 - `button`, `firmware_version`, `raw` and `text` cannot be readings; channel
-  `0xFF` belongs to the battery.
-- The readings, battery and `firmware_version` must fit in one frame (63 bytes,
+  `0xFF` belongs to the battery and `charging`.
+- `charging` is on (1) only while the battery takes charge: off on battery, and
+  off again on external power once the battery is full (03 section 5). A change
+  sends a frame while the sensor is awake; asleep, the next wake carries it.
+- The readings, battery, `charging` and `firmware_version` must fit in one frame (63 bytes,
   16 readings); validation says so if they do not.
 - The radio must match the region profile, as for `cs_proxy`, including
   `rx_start: true`. That lets the driver report a packet that is still arriving,
