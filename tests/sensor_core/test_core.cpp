@@ -2508,6 +2508,50 @@ static void test_reading_first_value_after_boot() {
   CHECK(temp.changed());
 }
 
+// 08 section 11: a button press while paired is a range test; its feedback is
+// whether the confirmed uplink it caused was answered. Other uplinks give none.
+static void test_button_feedback() {
+  {  // press while paired, answered in RX1
+    Rig rig;
+    Server server = pair_with_vectors(rig);
+    size_t n = rig.radio.sent.size();
+    rig.core->short_press();
+    const Tx &t = rig.wait_tx(n + 1);
+    CHECK(type_of(t) == T_DATA_CONFIRMED);
+    CHECK(rig.in_rx1(t, server.downlink(fcnt_of(t), V_TIME + 100)) == DownlinkResult::ACCEPT);
+    CHECK(rig.saw(SensorEvent::UPLINK_ANSWERED));
+    CHECK(rig.saw(SensorEvent::BUTTON_ANSWERED));
+    CHECK(!rig.saw(SensorEvent::BUTTON_UNANSWERED));
+  }
+  {  // press while paired, never answered
+    Rig rig;
+    pair_with_vectors(rig);
+    rig.core->short_press();
+    rig.run(50 * S);
+    CHECK(rig.saw(SensorEvent::UPLINK_UNDELIVERED));
+    CHECK(rig.saw(SensorEvent::BUTTON_UNANSWERED));
+    CHECK(!rig.saw(SensorEvent::BUTTON_ANSWERED));
+  }
+  {  // a confirmed report not caused by the button gives no button feedback
+    Rig rig;
+    Server server = pair_with_vectors(rig);
+    size_t n = rig.radio.sent.size();
+    rig.core->report(true);
+    const Tx &t = rig.wait_tx(n + 1);
+    CHECK(rig.in_rx1(t, server.downlink(fcnt_of(t), V_TIME + 100)) == DownlinkResult::ACCEPT);
+    CHECK(!rig.saw(SensorEvent::BUTTON_ANSWERED));
+  }
+  {  // a press while unpaired starts pairing, no button feedback
+    Rig rig;
+    rig.boot();
+    rig.random.keys.push_back(Bytes(32, 0x33));
+    rig.core->short_press();
+    CHECK(rig.saw(SensorEvent::PAIRING_STARTED));
+    rig.run(50 * S);
+    CHECK(!rig.saw(SensorEvent::BUTTON_ANSWERED) && !rig.saw(SensorEvent::BUTTON_UNANSWERED));
+  }
+}
+
 int main() {
   test_crypto();
   test_airtime();
@@ -2529,6 +2573,7 @@ int main() {
   test_counter_reservation();
   test_storage_failure();
   test_factory_reset();
+  test_button_feedback();
   test_join_unanswered();
   test_session_first_unanswered();
   test_pairing_button_and_leave_mid_pairing();

@@ -956,6 +956,7 @@ void SensorCore::short_press() {
       break;
     case PairingState::PAIRED:
       // 04 section 4.5: a range test that disturbs nothing.
+      this->press_pending_ = true;
       this->report(true);
       break;
     default:
@@ -968,6 +969,7 @@ void SensorCore::factory_reset() {
   if (this->phase_ == Phase::RX || this->phase_ == Phase::WAIT_RX)
     this->radio_.stop_receive();
   this->phase_ = Phase::IDLE;
+  this->press_pending_ = false;
   this->wipe_ephemeral_();
   this->erase_session_();
   // 04 section 6.2: floors and settings go; dev_eui, k_root and the counter stay.
@@ -1381,8 +1383,13 @@ void SensorCore::finish_answered_(uint64_t now) {
   if (this->cur_.has_firmware)
     this->firmware_sent_ = true;
   if (this->cur_.confirmed && (this->cur_.purpose == Purpose::STATE || this->cur_.purpose == Purpose::HEARTBEAT ||
-                               this->cur_.purpose == Purpose::FOLLOW_UP))
+                               this->cur_.purpose == Purpose::FOLLOW_UP)) {
     this->emit_(SensorEvent::UPLINK_ANSWERED);
+    if (this->press_pending_) {
+      this->press_pending_ = false;
+      this->emit_(SensorEvent::BUTTON_ANSWERED);
+    }
+  }
 }
 
 void SensorCore::finish_undelivered_(uint64_t now) {
@@ -1405,6 +1412,10 @@ void SensorCore::finish_undelivered_(uint64_t now) {
   if (this->undelivered_ < 255)
     this->undelivered_++;
   this->emit_(SensorEvent::UPLINK_UNDELIVERED);
+  if (this->press_pending_) {
+    this->press_pending_ = false;
+    this->emit_(SensorEvent::BUTTON_UNANSWERED);
+  }
   if (this->undelivered_ >= SYNC_AFTER_UNDELIVERED) {
     // 08 section 6: confirmed heartbeats 1, 5, 15 and 60 minutes after the last failure, then every h.
     size_t i = this->undelivered_ - SYNC_AFTER_UNDELIVERED;
@@ -1650,6 +1661,7 @@ bool SensorCore::paired_(uint64_t now) {
 }
 
 void SensorCore::leave_now_() {
+  this->press_pending_ = false;
   this->erase_session_();
   this->emit_(SensorEvent::LEFT);
 }

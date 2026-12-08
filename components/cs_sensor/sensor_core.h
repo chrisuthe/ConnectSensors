@@ -271,6 +271,10 @@ enum class SensorEvent : uint8_t {
   FACTORY_RESET,
   STORAGE_FAILED,      // a required write failed; the core stops transmitting what depends on it
   COUNTER_EXHAUSTED,   // 02 section 8.1
+  // After UPLINK_ANSWERED or UPLINK_UNDELIVERED, for the uplink a button press
+  // while paired sent (04 section 4.5, 08 section 11).
+  BUTTON_ANSWERED,
+  BUTTON_UNANSWERED,
 };
 
 struct SensorConfig {
@@ -562,6 +566,7 @@ class SensorCore {
 
   // Work waiting to be sent.
   bool want_join_{false};
+  bool press_pending_{false};  // a press's range-test uplink awaits its outcome
   bool want_session_first_{false};
   bool want_state_{false};
   bool want_state_confirmed_{false};
