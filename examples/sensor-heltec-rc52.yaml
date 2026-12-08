@@ -34,7 +34,9 @@ substitutions:
 esphome:
   name: ${name}
   on_boot:
-    - priority: 800
+    # Below HARDWARE (800): the outputs set themselves off when they set up, so this
+    # must run after them. Above PROCESSOR (400), before the radio sets up.
+    - priority: 750
       then:
         - output.turn_on: fem_power
         - output.turn_on: fem_enable
