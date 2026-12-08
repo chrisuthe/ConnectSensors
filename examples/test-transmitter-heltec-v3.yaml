@@ -122,7 +122,7 @@ button:
     on_press:
       - script.execute:
           id: transmit
-          hex: "c515222b42cec0e14ae700000001fda8f887c89ecaf10686a841d3c606aed6339a169ce07fa74501e9c6eab012cbfc7b749c1e82380318"
+          hex: "c515222b42cec0e14ae7000000011743532e434f4e544143542d312046726f6e7420646f6f72fda8f887c89ecaf10686a841d3c606aed6339a169ce07fa74501e9c6eab012cbfc9ca05b48650d1fd3"
           what: "JOIN"
   - platform: template
     name: "Send a downlink frame (proxy must ignore)"

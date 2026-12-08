@@ -1391,6 +1391,7 @@ DEV_EUI = bytes.fromhex("c5c5000000000001")
 SENSOR_PRIV = bytes.fromhex("a0" * 31 + "a1")
 SERVER_PRIV = bytes.fromhex("b0" * 31 + "b1")
 T0 = 1795226400  # 2026-11-21T02:00:00Z
+VECTOR_JOIN_HINT = join_hint("CS.CONTACT-1", "Front door")  # every vector JOIN carries it (02 section 11.1)
 
 
 def tag_vector(k_dev_tag: bytes, index: bytes) -> dict[str, str]:
@@ -1410,8 +1411,16 @@ def frame_vectors() -> dict:
     join_tag = bootstrap_tag(root.k_dev_tag, 1)
 
     def case(name, keyset, keys, ftype, ftag, fcnt, pt, note):
+        hint = VECTOR_JOIN_HINT if ftype == T_JOIN else b""
         return {"name": name, "note": note, "keys": keyset, "type": ftype, "fcnt": fcnt,
-                "tag": ftag.hex(), "plaintext": pt.hex(), "frame": seal(keys, ftype, ftag, fcnt, pt).hex()}
+                "tag": ftag.hex(), "plaintext": pt.hex(), **({"hint": hint.hex()} if ftype == T_JOIN else {}),
+                "frame": seal(keys, ftype, ftag, fcnt, pt, hint).hex()}
+
+    def hint_case(name, profile, label, note):
+        hint = join_hint(profile, label)
+        pt = bytes([UF_TIME_UNSURE]) + s_pub
+        return {"name": name, "note": note, "profile": profile, "label": label, "hint": hint.hex(), "fcnt": 1,
+                "tag": join_tag.hex(), "plaintext": pt.hex(), "frame": seal(root, T_JOIN, join_tag, 1, pt, hint).hex()}
 
     contact_open = encode_reading(0x00, 0x01, 1)
     contact_closed = encode_reading(0x00, 0x01, 0)
@@ -1434,6 +1443,12 @@ def frame_vectors() -> dict:
             "bootstrap": [{"keys": keys, "fcnt": f, **tag_vector(ks.k_dev_tag, block_index(f))}
                           for keys, ks in (("root", root), ("session", sess)) for f in (1, 64, 65, 129)],
         },
+        "join_hints": [
+            hint_case("join_hint_empty", "A" * 31, "door", "a profile over 30 bytes: no hint, hint_len 0"),
+            hint_case("join_hint_profile", "CS.CONTACT-1", "", "profile only"),
+            hint_case("join_hint_label", "ESPHOME", "lora-door-rc52", "profile, a space and the label"),
+            hint_case("join_hint_non_ascii", "ESPHOME", "Küche", "each UTF-8 byte outside 0x20-0x7E becomes '?'"),
+        ],
         "frames": [
             case("join", "root", root, T_JOIN, join_tag, 1, bytes([UF_TIME_UNSURE]) + s_pub,
                  "JOIN with the sensor's ephemeral public key; root bootstrap tag of block 0"),
@@ -1601,7 +1616,8 @@ def root_floor_vectors() -> dict:
 
     def join(fcnt, priv, note):
         seq.append({"event": "join", "fcnt": fcnt, "sensor_ephemeral_private": priv.hex(),
-                    "frame": sensor.join(fcnt, priv).hex(), "note": note})
+                    "hint": VECTOR_JOIN_HINT.hex(), "frame": sensor.join(fcnt, priv, VECTOR_JOIN_HINT).hex(),
+                    "note": note})
         return bytes.fromhex(seq[-1]["frame"])
 
     def downlink(frame, note):
@@ -1649,7 +1665,7 @@ def provisional_vectors() -> dict:
                     "has_session": sensor.k_session is not None})
 
     step("join", "frame-v1.json join", fcnt=1, sensor_ephemeral_private=SENSOR_PRIV.hex(),
-         frame=sensor.join(1, SENSOR_PRIV).hex())
+         hint=VECTOR_JOIN_HINT.hex(), frame=sensor.join(1, SENSOR_PRIV, VECTOR_JOIN_HINT).hex())
     server.join(frames["join"], SERVER_PRIV, T0)
     step("downlink", "KEY_EXCHANGE: provisional", frame=frames["downlink_key_exchange"].hex(),
          result=sensor.downlink(frames["downlink_key_exchange"]))
@@ -1664,8 +1680,9 @@ def provisional_vectors() -> dict:
          result=sensor.downlink(frames["downlink_paired"]))
     sensor.leave()
     step("leave", "LEAVE")
-    j = sensor.join(70, SENSOR_PRIVS[0])
-    step("join", "paired again", fcnt=70, sensor_ephemeral_private=SENSOR_PRIVS[0].hex(), frame=j.hex())
+    j = sensor.join(70, SENSOR_PRIVS[0], VECTOR_JOIN_HINT)
+    step("join", "paired again", fcnt=70, sensor_ephemeral_private=SENSOR_PRIVS[0].hex(),
+         hint=VECTOR_JOIN_HINT.hex(), frame=j.hex())
     ke = server.join(j, SERVER_PRIVS[0], T0 + 3600)["frame"]
     step("downlink", "KEY_EXCHANGE, root fcnt_down 2: provisional", frame=ke.hex(), result=sensor.downlink(ke))
     up = sensor.uplink(T_HEARTBEAT_CONFIRMED, 71, T0 + 3601, bytes([UF_DL_ACK]))
@@ -1679,7 +1696,7 @@ def provisional_vectors() -> dict:
 def join_vectors() -> dict:
     """Server answers to JOIN for one device (07 section 5.1)."""
     sensor = SensorPairing(K_ROOT, DEV_EUI)
-    join_a, join_b, join_c = (sensor.join(f, p) for f, p in
+    join_a, join_b, join_c = (sensor.join(f, p, VECTOR_JOIN_HINT) for f, p in
                               ((1, SENSOR_PRIV), (2, SENSOR_PRIVS[0]), (66, SENSOR_PRIVS[1])))
     steps = [
         (join_a, SERVER_PRIV, T0, "first JOIN: new exchange (frame-v1.json downlink_key_exchange)"),
@@ -2025,7 +2042,23 @@ def retransmission_vectors() -> dict:
            for t, age, via, note in steps]
     return {"merge_window_ms": MERGE_WINDOW_MS, "frame_memory_ms": FRAME_MEMORY_MS,
             "max_answers_again": MAX_ANSWERS_AGAIN, "first_accepted": 2,
-            "frame": frame.hex(), "note": "data_confirmed from frame-v1.json (fcnt 3)", "sequence": seq}
+            "frame": frame.hex(), "note": "data_confirmed from frame-v1.json (fcnt 3)", "sequence": seq,
+            "join": join_retransmission_vectors()}
+
+
+def join_retransmission_vectors() -> dict:
+    """A JOIN repeated through a join window (04 section 4.5): answered while remembered,
+    at most once per JOIN_ANSWER_GAP_MS, with no count cap (07 section 4, step 5)."""
+    frame = next(bytes.fromhex(f["frame"]) for f in frame_vectors()["frames"] if f["name"] == "join")
+    steps = [(0, "original"), (60, "second proxy, same transmission"),
+             (2100, "a press retransmission 2.1 s after the answer: not answered, under the 4 s gap"),
+             (4200, "answered again: 4 s since the last answer")]
+    steps += [(t * 1000, "window retransmission: answered again, no count cap") for t in range(34, 600, 30)]
+    steps += [(600_001, "after JOIN_MEMORY_MS: forgotten, so a later copy is a replay and not answered")]
+    col = UplinkCollector(0)
+    seq = [{"arrived_ms": t, "age_ms": 0, "note": note, **col.receive(frame, t)} for t, note in steps]
+    return {"join_memory_ms": JOIN_MEMORY_MS, "join_answer_gap_ms": JOIN_ANSWER_GAP_MS, "first_accepted": 0,
+            "frame": frame.hex(), "note": "join from frame-v1.json (fcnt 1)", "sequence": seq}
 
 
 SERVER_SEED = bytes.fromhex("33" * 32)
@@ -2364,8 +2397,15 @@ def verify(d: str) -> int:
             want_tag = uplink_tag(keys, h.ftype, h.fcnt, i["time"])
             answered[h.fcnt] = h.tag
         ok = (pt.hex() == c["plaintext"] and h.ftype == c["type"] and h.fcnt == c["fcnt"]
-              and h.tag.hex() == c["tag"] and h.tag == want_tag)
+              and h.tag.hex() == c["tag"] and h.tag == want_tag
+              and join_hint_of(bytes.fromhex(c["frame"])) == (bytes.fromhex(c["hint"]) if "hint" in c else None))
         print(f"{'ok  ' if ok else 'FAIL'} frame   {c['name']}")
+        bad += not ok
+    for c in v["join_hints"]:
+        hint = join_hint(c["profile"], c["label"])
+        frame = seal(sets["root"], T_JOIN, bytes.fromhex(c["tag"]), c["fcnt"], bytes.fromhex(c["plaintext"]), hint)
+        ok = hint.hex() == c["hint"] and frame.hex() == c["frame"] and join_hint_of(frame) == hint
+        print(f"{'ok  ' if ok else 'FAIL'} hint    {c['name']}")
         bad += not ok
     for c in v["invalid"]:
         frame = bytes.fromhex(c["frame"])
@@ -2402,7 +2442,8 @@ def verify(d: str) -> int:
     sensor = SensorPairing(k_root, eui)
     for c in p["root_floor"]["sequence"]:
         if c["event"] == "join":
-            ok = sensor.join(c["fcnt"], bytes.fromhex(c["sensor_ephemeral_private"])).hex() == c["frame"]
+            ok = sensor.join(c["fcnt"], bytes.fromhex(c["sensor_ephemeral_private"]),
+                             bytes.fromhex(c.get("hint", ""))).hex() == c["frame"]
             label = f"JOIN fcnt {c['fcnt']}"
         elif c["event"] == "downlink":
             got = sensor.downlink(bytes.fromhex(c["frame"]))
@@ -2419,7 +2460,8 @@ def verify(d: str) -> int:
     for c in p["provisional"]["sequence"]:
         ev = c["event"]
         if ev == "join":
-            ok = sensor.join(c["fcnt"], bytes.fromhex(c["sensor_ephemeral_private"])).hex() == c["frame"]
+            ok = sensor.join(c["fcnt"], bytes.fromhex(c["sensor_ephemeral_private"]),
+                             bytes.fromhex(c.get("hint", ""))).hex() == c["frame"]
         elif ev == "downlink":
             ok = sensor.downlink(bytes.fromhex(c["frame"])) == c["result"]
         elif ev == "uplink":
@@ -2481,14 +2523,14 @@ def verify(d: str) -> int:
         ok = total == c["total"] and how == c["how"]
         print(f"{'ok  ' if ok else 'FAIL'} unwrap {c['raw']} -> {c['total']} ({c['how']})")
         bad += not ok
-    r = sv["retransmission"]
-    col = UplinkCollector(r["first_accepted"])
-    frame = bytes.fromhex(r["frame"])
-    for c in r["sequence"]:
-        got = col.receive(frame, c["arrived_ms"], c["age_ms"])
-        want = {k: c[k] for k in ("result", "counter", "answer") if k in c}
-        print(f"{'ok  ' if got == want else 'FAIL'} retransmission at {c['arrived_ms']} ms -> {want}")
-        bad += got != want
+    for label, r in (("retransmission", sv["retransmission"]), ("join retransmission", sv["retransmission"]["join"])):
+        col = UplinkCollector(r["first_accepted"])
+        frame = bytes.fromhex(r["frame"])
+        for c in r["sequence"]:
+            got = col.receive(frame, c["arrived_ms"], c["age_ms"])
+            want = {k: c[k] for k in ("result", "counter", "answer") if k in c}
+            print(f"{'ok  ' if got == want else 'FAIL'} {label} at {c['arrived_ms']} ms -> {want}")
+            bad += got != want
     da = sv["dl_ack"]
     ctr, acks = UplinkCounter(da["first_accepted"]), CommandAcks[str]()
     for c in da["sequence"]:

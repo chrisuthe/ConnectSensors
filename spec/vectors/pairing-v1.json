@@ -127,7 +127,8 @@
         "event": "join",
         "fcnt": 1,
         "sensor_ephemeral_private": "a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a1",
-        "frame": "c515222b42cec0e14ae700000001fda8f887c89ecaf10686a841d3c606aed6339a169ce07fa74501e9c6eab012cbfc7b749c1e82380318",
+        "hint": "43532e434f4e544143542d312046726f6e7420646f6f72",
+        "frame": "c515222b42cec0e14ae7000000011743532e434f4e544143542d312046726f6e7420646f6f72fda8f887c89ecaf10686a841d3c606aed6339a169ce07fa74501e9c6eab012cbfc9ca05b48650d1fd3",
         "note": "first pairing; frame-v1.json join"
       },
       {
@@ -147,7 +148,8 @@
         "event": "join",
         "fcnt": 70,
         "sensor_ephemeral_private": "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2",
-        "frame": "c51556064cdf361e5da1000000468a233423f5ffeaa03aebe0aee7e4a88ab8f584ff228da88606dfd2e70cf35dbf7cda4d25c9dbcc299c",
+        "hint": "43532e434f4e544143542d312046726f6e7420646f6f72",
+        "frame": "c51556064cdf361e5da1000000461743532e434f4e544143542d312046726f6e7420646f6f728a233423f5ffeaa03aebe0aee7e4a88ab8f584ff228da88606dfd2e70cf35dbf7cf008460e0e21843f",
         "note": "paired again with the same server"
       },
       {
@@ -167,7 +169,8 @@
         "event": "join",
         "fcnt": 75,
         "sensor_ephemeral_private": "a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3",
-        "frame": "c51556064cdf361e5da10000004be6578ba3636bbd5a9c3439f700ef24bda33066b6978f327141a758b88f1c7d8ba7e129de8720f4de6d",
+        "hint": "43532e434f4e544143542d312046726f6e7420646f6f72",
+        "frame": "c51556064cdf361e5da10000004b1743532e434f4e544143542d312046726f6e7420646f6f72e6578ba3636bbd5a9c3439f700ef24bda33066b6978f327141a758b88f1c7d8ba7f4408740337c1ad9",
         "note": "pairing with a server whose root counter rolled back"
       },
       {
@@ -195,7 +198,8 @@
         "event": "join",
         "fcnt": 140,
         "sensor_ephemeral_private": "a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4",
-        "frame": "c51505c724987150906f0000008c6dd832ddaaa0bdd5c0ba3e06385a425288c72d4d9d2fa37c1e3d91f63cf622f5a36c9a6714f8b2e2b4",
+        "hint": "43532e434f4e544143542d312046726f6e7420646f6f72",
+        "frame": "c51505c724987150906f0000008c1743532e434f4e544143542d312046726f6e7420646f6f726dd832ddaaa0bdd5c0ba3e06385a425288c72d4d9d2fa37c1e3d91f63cf622f5a365593e0bdf0e3bce",
         "note": "new owner pairs after the reset"
       },
       {
@@ -216,7 +220,8 @@
         "note": "frame-v1.json join",
         "fcnt": 1,
         "sensor_ephemeral_private": "a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a1",
-        "frame": "c515222b42cec0e14ae700000001fda8f887c89ecaf10686a841d3c606aed6339a169ce07fa74501e9c6eab012cbfc7b749c1e82380318",
+        "hint": "43532e434f4e544143542d312046726f6e7420646f6f72",
+        "frame": "c515222b42cec0e14ae7000000011743532e434f4e544143542d312046726f6e7420646f6f72fda8f887c89ecaf10686a841d3c606aed6339a169ce07fa74501e9c6eab012cbfc9ca05b48650d1fd3",
         "state": "JOINING",
         "root_floor": 0,
         "has_session": false
@@ -270,7 +275,8 @@
         "note": "paired again",
         "fcnt": 70,
         "sensor_ephemeral_private": "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2",
-        "frame": "c51556064cdf361e5da1000000468a233423f5ffeaa03aebe0aee7e4a88ab8f584ff228da88606dfd2e70cf35dbf7cda4d25c9dbcc299c",
+        "hint": "43532e434f4e544143542d312046726f6e7420646f6f72",
+        "frame": "c51556064cdf361e5da1000000461743532e434f4e544143542d312046726f6e7420646f6f728a233423f5ffeaa03aebe0aee7e4a88ab8f584ff228da88606dfd2e70cf35dbf7cf008460e0e21843f",
         "state": "JOINING",
         "root_floor": 1,
         "has_session": false
