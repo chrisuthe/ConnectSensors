@@ -828,6 +828,8 @@ bool CSSensor::maybe_sleep_(uint64_t now) {
            early ? "by a pin" : "by the timer");
   // After every sleep: an edge in its last moments looks like the timer.
   this->awake_until_us_ = back + WAKE_SETTLE_US;
+  // Before the next pass, so on_wake can power the radio's front end first.
+  this->event_callbacks_.call(GlueEvent::WAKE);
   return true;
 #endif
 #else
