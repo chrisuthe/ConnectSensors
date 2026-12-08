@@ -2550,6 +2550,20 @@ static void test_button_feedback() {
     rig.run(50 * S);
     CHECK(!rig.saw(SensorEvent::BUTTON_ANSWERED) && !rig.saw(SensorEvent::BUTTON_UNANSWERED));
   }
+  {  // a press while another confirmed uplink awaits its answer: only the press's own uplink counts
+    Rig rig;
+    Server server = pair_with_vectors(rig);
+    size_t n = rig.radio.sent.size();
+    rig.core->report(true);
+    const Tx first = rig.wait_tx(n + 1);
+    rig.core->short_press();
+    CHECK(rig.in_rx1(first, server.downlink(fcnt_of(first), V_TIME + 100)) == DownlinkResult::ACCEPT);
+    CHECK(!rig.saw(SensorEvent::BUTTON_ANSWERED));
+    const Tx second = rig.wait_tx(n + 2);
+    CHECK(type_of(second) == T_DATA_CONFIRMED);
+    CHECK(rig.in_rx1(second, server.downlink(fcnt_of(second), V_TIME + 200)) == DownlinkResult::ACCEPT);
+    CHECK(rig.saw(SensorEvent::BUTTON_ANSWERED));
+  }
 }
 
 int main() {

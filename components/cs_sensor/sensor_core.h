@@ -462,6 +462,7 @@ class SensorCore {
     bool confirmed{false};
     bool has_event{false};
     bool has_firmware{false};
+    bool from_press{false};  // sent for a button press while paired (04 section 4.5)
     uint32_t fcnt{0};
     uint8_t attempts{0};  // transmissions so far
     uint64_t refused_since_us{0};  // first refusal of the current attempt, 0 if none
@@ -566,7 +567,7 @@ class SensorCore {
 
   // Work waiting to be sent.
   bool want_join_{false};
-  bool press_pending_{false};  // a press's range-test uplink awaits its outcome
+  bool press_pending_{false};  // a press while paired; the next state uplink carries it
   bool want_session_first_{false};
   bool want_state_{false};
   bool want_state_confirmed_{false};

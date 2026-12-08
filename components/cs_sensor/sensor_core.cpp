@@ -460,6 +460,7 @@ void SensorCore::erase_session_() {
   this->erase_blob_(Blob::SESSION_FLOOR, 4);
   this->state_ = PairingState::UNPAIRED;
   this->want_join_ = this->want_session_first_ = this->want_state_ = this->want_state_confirmed_ = false;
+  this->press_pending_ = this->cur_.from_press = false;
   this->want_leave_heartbeat_ = this->boot_uplink_ = this->want_pending_hb_ = false;
   this->hb_armed_ = false;
   this->event_count_ = 0;
@@ -969,7 +970,6 @@ void SensorCore::factory_reset() {
   if (this->phase_ == Phase::RX || this->phase_ == Phase::WAIT_RX)
     this->radio_.stop_receive();
   this->phase_ = Phase::IDLE;
-  this->press_pending_ = false;
   this->wipe_ephemeral_();
   this->erase_session_();
   // 04 section 6.2: floors and settings go; dev_eui, k_root and the counter stay.
@@ -1075,6 +1075,7 @@ void SensorCore::loop() {
         // 08 section 5: newer state replaces pending retries, as a new confirmed frame.
         // Abandoned is not undelivered: that needs the last retry to go unanswered.
         this->want_state_confirmed_ = true;
+        this->press_pending_ = this->press_pending_ || this->cur_.from_press;
         this->phase_ = Phase::IDLE;
         this->start_next_(now);
       } else if (now >= this->retry_at_us_) {
@@ -1115,6 +1116,8 @@ void SensorCore::start_next_(uint64_t now) {
     bool confirmed = this->want_state_confirmed_ || (this->event_count_ && this->events_confirmed_);
     if (this->build_(Purpose::STATE, confirmed, now)) {
       this->want_state_ = this->want_state_confirmed_ = false;
+      this->cur_.from_press = this->press_pending_;
+      this->press_pending_ = false;
     }
     return;
   }
@@ -1385,10 +1388,8 @@ void SensorCore::finish_answered_(uint64_t now) {
   if (this->cur_.confirmed && (this->cur_.purpose == Purpose::STATE || this->cur_.purpose == Purpose::HEARTBEAT ||
                                this->cur_.purpose == Purpose::FOLLOW_UP)) {
     this->emit_(SensorEvent::UPLINK_ANSWERED);
-    if (this->press_pending_) {
-      this->press_pending_ = false;
+    if (this->cur_.from_press)
       this->emit_(SensorEvent::BUTTON_ANSWERED);
-    }
   }
 }
 
@@ -1412,10 +1413,8 @@ void SensorCore::finish_undelivered_(uint64_t now) {
   if (this->undelivered_ < 255)
     this->undelivered_++;
   this->emit_(SensorEvent::UPLINK_UNDELIVERED);
-  if (this->press_pending_) {
-    this->press_pending_ = false;
+  if (this->cur_.from_press)
     this->emit_(SensorEvent::BUTTON_UNANSWERED);
-  }
   if (this->undelivered_ >= SYNC_AFTER_UNDELIVERED) {
     // 08 section 6: confirmed heartbeats 1, 5, 15 and 60 minutes after the last failure, then every h.
     size_t i = this->undelivered_ - SYNC_AFTER_UNDELIVERED;
@@ -1661,7 +1660,6 @@ bool SensorCore::paired_(uint64_t now) {
 }
 
 void SensorCore::leave_now_() {
-  this->press_pending_ = false;
   this->erase_session_();
   this->emit_(SensorEvent::LEFT);
 }
