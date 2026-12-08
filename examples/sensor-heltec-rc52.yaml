@@ -1,23 +1,32 @@
 # ConnectSensors contact sensor on a Heltec RadioCore RC52-62 (nRF52840 + SX1262
 # with a front-end module), US915, on a LiPo cell. No Wi-Fi, API or OTA: logs come
-# over USB.
+# over USB, and it pairs and reports over LoRa alone.
 #
 # The same sensor as sensor-heltec-v3-deep-sleep.yaml (read that first), on nRF52:
 # - Sleep is ESPHome's timed deep_sleep, which on nRF52 idles the chip with its RAM
 #   kept. Nothing reboots: the sensor carries on where it stopped
-#   (components/cs_sensor/README.md, "Deep sleep").
+#   (components/cs_sensor/README.md, "nRF52"). on_sleep and on_wake switch the
+#   front-end module and the LED around it.
 # - The reed switch and USER wake it through their GPIO interrupts; nRF52 has no
 #   wakeup_pin. The timer wakes it for the next heartbeat.
 # - The board has no clock that survives a reset, so every boot sends SYNC with
 #   TIME_UNSURE and its answer sets the clock.
-# - FEM_EN and VFEM_CTRL power the radio's front-end module. Heltec's board support
-#   holds both high from start-up and so does this file; with them low nothing is
-#   transmitted or heard.
+# - FEM_EN and VFEM_CTRL power the radio's front-end module; with them low nothing
+#   is transmitted or heard. They are on while awake and off while asleep.
+# - The LED (P0.15) gives the feedback of spec 08 section 11: slow blink while
+#   pairing, three quick blinks when paired, one long blink when pairing failed,
+#   one quick blink when a button press was answered, two long blinks when it was
+#   not, solid for 2 s on a factory reset.
 # - Flash over USB: `esphome run` touches the port at 1200 bps and uploads through
 #   the Adafruit bootloader. The bootloader and the SoftDevice stay in place. The
 #   touch is not seen while it sleeps: press USER or RESET first, then upload.
 #
-# Wiring: reed switch between P1.06 and GND.
+# Wiring: reed switch between P1.06 and GND. The internal pull-up draws about
+# 250 uA while the switch is closed (door shut): fine on the bench, not for a
+# battery that should last.
+#
+# pairing_code holds this sensor's DevEUI and root key; give the same code to the
+# server (ConnectSensors in Home Assistant) to pair it.
 
 substitutions:
   name: lora-door-rc52
@@ -25,13 +34,17 @@ substitutions:
 esphome:
   name: ${name}
   on_boot:
-    priority: 800
-    then:
-      - output.turn_on: fem_power
-      - output.turn_on: fem_enable
-      - output.turn_on: vbat_ctrl
-      - output.turn_off: gps_enable
-      - output.turn_off: sensor_power
+    - priority: 800
+      then:
+        - output.turn_on: fem_power
+        - output.turn_on: fem_enable
+        - output.turn_off: vbat_ctrl
+        - output.turn_off: gps_enable
+        - output.turn_off: sensor_power
+    # After every component has set up, the ADC included.
+    - priority: -100
+      then:
+        - script.execute: read_battery
 
 nrf52:
   # Zephyr has no RC52 board. This one is also an nRF52840 with a 32 kHz crystal, USB
@@ -98,6 +111,9 @@ output:
   - platform: gpio
     id: sensor_power
     pin: P0.12
+  - platform: gpio
+    id: led
+    pin: P0.15
 
 binary_sensor:
   - platform: gpio
@@ -125,17 +141,73 @@ sensor:
   - platform: adc
     id: vbat
     pin: P0.31
-    # 390k / 100k divider on the board, enabled by vbat_ctrl.
+    # 390k / 100k divider on the board, powered only while read_battery runs.
     filters:
       - multiply: 4.9
-    update_interval: 60s
+    update_interval: never
+
+script:
+  - id: read_battery
+    then:
+      - output.turn_on: vbat_ctrl
+      - delay: 10ms
+      - component.update: vbat
+      - output.turn_off: vbat_ctrl
+  - id: led_pairing
+    mode: restart
+    then:
+      - while:
+          condition:
+            lambda: "return true;"
+          then:
+            - output.turn_on: led
+            - delay: 500ms
+            - output.turn_off: led
+            - delay: 500ms
+  - id: led_paired
+    mode: restart
+    then:
+      - repeat:
+          count: 3
+          then:
+            - output.turn_on: led
+            - delay: 100ms
+            - output.turn_off: led
+            - delay: 100ms
+  - id: led_failed
+    mode: restart
+    then:
+      - output.turn_on: led
+      - delay: 1000ms
+      - output.turn_off: led
+  - id: led_answered
+    mode: restart
+    then:
+      - output.turn_on: led
+      - delay: 100ms
+      - output.turn_off: led
+  - id: led_unanswered
+    mode: restart
+    then:
+      - repeat:
+          count: 2
+          then:
+            - output.turn_on: led
+            - delay: 1000ms
+            - output.turn_off: led
+            - delay: 500ms
+  - id: led_reset
+    mode: restart
+    then:
+      - output.turn_on: led
+      - delay: 2000ms
+      - output.turn_off: led
 
 cs_sensor:
   id: cs
   radio_id: lora
   region: US915
-  dev_eui: !secret cs_dev_eui
-  root_key: !secret cs_root_key
+  pairing_code: !secret cs_rc52_pairing_code
   heartbeat: 60min
   firmware_version: "0.1.0"
   pairing_button: pair_button
@@ -147,3 +219,29 @@ cs_sensor:
       kind: contact
       binary_sensor: door
       confirmed: true
+  on_pairing_started:
+    - script.execute: led_pairing
+  on_paired:
+    - script.stop: led_pairing
+    - script.execute: led_paired
+  on_pairing_failed:
+    - script.stop: led_pairing
+    - script.execute: led_failed
+  on_factory_reset:
+    - script.stop: led_pairing
+    - script.execute: led_reset
+  on_button_answered:
+    - script.execute: led_answered
+  on_button_unanswered:
+    - script.execute: led_unanswered
+  # The component stays awake while feedback plays, so a sleep only cuts a pattern
+  # that has run for seconds (the pairing blink, which carries on after the wake).
+  on_sleep:
+    - output.turn_off: led
+    - output.turn_off: fem_enable
+    - output.turn_off: fem_power
+    - output.turn_off: vbat_ctrl
+  on_wake:
+    - output.turn_on: fem_power
+    - output.turn_on: fem_enable
+    - script.execute: read_battery
