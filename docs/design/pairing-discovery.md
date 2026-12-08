@@ -1,7 +1,8 @@
 # Design note: pairing a sensor that is already on
 
-Status: **draft, for review.** Nothing here is in the spec yet. Where this note and
-the spec differ, the spec wins until the spec is changed.
+Status: **accepted; in the spec** (02 section 11.1, 04 section 4.5, 07 sections 4
+and 5.1, 08 section 9) and in `cs_sensor`. Where this note and the spec differ,
+the spec wins.
 
 ## 1. Why
 

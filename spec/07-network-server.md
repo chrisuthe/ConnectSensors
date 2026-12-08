@@ -124,7 +124,10 @@ For each `UPLINK` message:
    retrying. To bound what a replayed frame can cost, the server answers a
    duplicate only if the frame's first transmission was received less than 60
    seconds ago, and sends at most 3 such answers per frame, one per sensor retry
-   (08 section 5). A duplicate it cannot answer in time (for example a federated
+   (08 section 5). A `JOIN` is the exception: a sensor repeats it through a join
+   window of up to 10 minutes (04 section 4.5), so the server answers a duplicate
+   `JOIN` while it remembers the frame, at most once every 4 seconds, with no
+   limit on the count. A duplicate it cannot answer in time (for example a federated
    copy past the 09 section 7.6 deadline) does not count toward the 3.
 6. **Payload.** Decrypt, read `uflags`, decode the readings (03). If the readings
    are invalid (03 section 2), keep the frame for counter and supervision
@@ -181,7 +184,8 @@ than about 1.8 seconds in transit is taken for a retransmission; the cost is a
 redundant downlink sent while the sensor is not listening, and one of the 3
 answers of section 4, step 5.
 
-The server remembers each frame for 60 seconds after the first copy of its first
+The server remembers each frame, a `JOIN` for 10 minutes and any other for 60
+seconds, after the first copy of its first
 transmission, which covers the whole retry schedule (08 section 5): when the
 current transmission's first copy was received (step 3) and how many times the
 frame was answered again (step 5). A frame it no longer remembers is not answered
@@ -275,16 +279,37 @@ retransmitted although it was answered.
 - The server counts retransmissions of the pending exchange's `JOIN` that arrive
   after at least one transmission of its `KEY_EXCHANGE` was reported `SENT` (05
   section 5.5).
-- When the count reaches 3, the sensor's last retry (08 section 5), the exchange
-  has stalled. The server MUST then tell the user, in the pairing flow (section
+- When the count reaches 3, the exchange has stalled: a sensor that accepted
+  `KEY_EXCHANGE` stops repeating its `JOIN` at once (04 section 4.5), so three
+  more copies mean it did not hear the answer or rejected it. The server keeps
+  answering the `JOIN` after that, so a sensor moved closer to a proxy can still
+  finish. The server MUST then tell the user, in the pairing flow (section
   11.1), to factory-reset the sensor and pair again, and SHOULD keep the device
   `SCANNED` so that pressing the button again after the reset just works.
 - The same symptom comes from a sensor that cannot hear the proxies' downlinks,
   so the prompt also suggests moving the sensor closer to a proxy.
 
-A new `JOIN` (new `sensor_pub`) starts the count again. Each button press uses
-the next root counter value, so a server only slightly behind the floor catches
-up after a few presses; the prompt covers the general case.
+A new `JOIN` (new `sensor_pub`) starts the count again. Each new `JOIN` uses the
+next root counter value, so a server only slightly behind the floor catches up
+after a few of them; the prompt covers the general case.
+
+**A `JOIN` no waiting device verifies.** A local `JOIN` that no `SCANNED` or
+`EXCHANGED` device verifies (02 section 11.3) comes from a sensor in a join window
+whose code the server does not hold, or holds for a device that is not waiting:
+
+- The server SHOULD try the root key sets of the devices it holds that are not
+  waiting, `PAIRED`, leaving (04 section 6.1) or with an expired deadline, within
+  the limit of 02 section 11.3. A match whose `fcnt` is above the last uplink
+  counter it accepted from that device is a request to pair it again; any other
+  match is a replay and is ignored. The server MUST NOT answer it until the user
+  confirms, and then handles it as 04 section 4.4, step 1 describes.
+- Otherwise the server MAY show it to the user as a nearby device, with its hint
+  marked unverified (02 section 11.1). It keeps such entries at most 2 minutes
+  after the `JOIN` was last heard, and at most 10 of them, dropping the one heard
+  least recently.
+- Entering a code checks it against the `JOIN`s held this way, so the user learns
+  at once whether it is for the device they picked. The next retransmission is
+  then identified and answered as usual.
 
 ## 6. Choosing a proxy
 
@@ -456,7 +481,7 @@ This history is diagnostic and is not persisted.
 |---|---|
 | Add the integration | Chooses the region profile. The integration creates the network. |
 | Add a proxy | Gets a generated proxy key and a ready-to-paste `cs_proxy` YAML snippet (06). The proxy appears when its first `HELLO` arrives. |
-| Add a device | Scans or types a pairing code, gives the device a name and area, then presses the device's button near one of their own proxies (04). The flow says that a second-hand device must be factory reset first (04 section 6.3). If the exchange stalls (section 5.1), the flow asks the user to hold the device's button for 10 seconds to factory-reset it and then press it again, or to move it closer to a proxy. |
+| Add a device | Picks a nearby device or a known device that wants to pair again, if any (section 5.1), then pastes or types a pairing code and gives the device a name and area. A known device needs only a confirmation; a code for a device already paired asks whether to re-pair it (04 section 4.4, step 1). The sensor pairs on its next `JOIN` in a join window, which it opens at power-on or when the user presses its button near one of their own proxies (04 section 4.5). The flow says that a second-hand device must be factory reset first (04 section 6.3). If the exchange stalls (section 5.1), the flow asks the user to hold the device's button for 10 seconds to factory-reset it and then press it again, or to move it closer to a proxy. |
 
 The integration listens for proxies on UDP port 47800 and advertises
 `_connectsensors._udp` by mDNS.
@@ -520,7 +545,8 @@ written to logs. Diagnostics downloads MUST redact keys.
 | Proxy sessions after restart | Not persisted. The proxy's next message draws a `HELLO_REQUEST`, and the proxy follows the server's new `seq` through the `SERVER_STATUS` echo (05 section 3.2). |
 | Replayed `JOIN` during pairing | Answered with the cached frame; `k_session` and the counters are unchanged (section 5.1) |
 | Root nonce reuse | The root downlink counter is never reset and is kept after removal (section 10). Reuse by a different server after a factory reset is accepted (02 section 13.1) |
-| Replaying a captured confirmed frame to draw downlinks | Proxies filter it only within `dedupe_window` (06 section 6); the server answers a frame again at most 3 times, within 60 s (section 4, step 5), and proxy airtime budgets cap the rest |
+| Replaying a captured confirmed frame to draw downlinks | Proxies filter it only within `dedupe_window` (06 section 6); the server answers a frame again at most 3 times, within 60 s, or a `JOIN` at most once every 4 s within 10 minutes (section 4, step 5), and proxy airtime budgets cap the rest |
+| Fake nearby devices | Anyone can send `JOIN`s with any hint. They are shown as unverified, at most 10, each for 2 minutes after it was last heard (section 5.1); entering a code for one does nothing |
 | A malicious proxy reporting false RSSI to win downlinks | It can only drop the downlink, which the RX2 fallback and sensor retries cover for confirmed uplinks; queued commands wait for the next uplink. Remove the proxy if it misbehaves. |
 | Forged `DOWNLINK`s to make a proxy transmit | Only a holder of the proxy's key can send one. Downlinks go only through proxies with a key of their own (section 6.1, 05 section 4.2), so a stolen proxy exposes no other proxy's transmitter. A proxy left on the shared key with downlinks enabled is the exception: any holder of the shared key can make it transmit, so the server warns the user (05 section 4.2; a repair in Home Assistant, section 11.5) until it gets a key of its own or its downlinks are turned off. |
 | A stolen proxy on a shared key | Its holder can act as every proxy on that key (05 section 7): report false receptions, which only skews the coverage figures of section 9, since none of those proxies is a downlink candidate, and keep taking over their sessions (05 section 3.2), so the server discards their frames while it holds them. Blocking its `proxy_id` does not stop this; the user replaces the shared key on all of them. Single-path and unreachable alarms (section 8) show the loss. |
@@ -533,7 +559,9 @@ result for each (`accept`, `accept_late`, `duplicate`, `too_old`), a
 `counter16` sequence with the expected totals and whether each step was an
 increase, a wrap or a reset, and a `retransmission` sequence: copies of a
 confirmed uplink and its retries from proxies and a mailbox, with whether each is
-a new transmission (section 4, step 3) and whether it is answered (step 5), a
+a new transmission (section 4, step 3) and whether it is answered (step 5), with a
+`join` sequence in it: the `JOIN` of `frame-v1.json` repeated through a join
+window, answered at most once every 4 seconds until it is forgotten, a
 `dl_ack` sequence (section 7): downlinks with commands and uplinks with and
 without `DL_ACK`, including late arrivals and two answers to one uplink, with
 the commands each uplink marks delivered, and a

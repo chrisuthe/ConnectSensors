@@ -152,6 +152,9 @@ the uplink is unanswered and the sensor retransmits it.
   twice. Its retries run to the end, and the state change goes in the next frame.
   Pairing frames (`JOIN`, and the first session uplink of 04 section 4.4) are
   not abandoned either.
+- A `JOIN` is retransmitted past retry 3, every 30 seconds plus a random 0-10
+  seconds, until it is answered or its join window ends (04 section 4.5); only
+  then is it unanswered.
 - After the last retry the uplink is *undelivered*. A state change will still
   reach the server in the next heartbeat, which carries the full state. A
   `button` event is lost.
@@ -215,8 +218,7 @@ Commands are idempotent, so a repeated one is applied again without harm.
 ## 9. Boot
 
 1. Load stored state. Reserve a new block of uplink counters (02 section 8.2).
-2. If `UNPAIRED`: wait for the pairing button (04 section 4.5). After the very
-   first power-on the sensor MAY send one `JOIN`.
+2. If `UNPAIRED`: open a join window (04 section 4.5).
 3. If `PAIRED`:
    - with a clock from a surviving RTC: send a `HEARTBEAT_CONFIRMED` with the
      full state, battery and `firmware_version`, with `TIME_UNSURE` set;
@@ -279,6 +281,10 @@ Devices with an LED SHOULD show:
 
 Feedback for a button press waits for the answer to the confirmed uplink, so it
 doubles as a range test.
+
+A join window lasts up to 10 minutes (04 section 4.5). To save power, a sensor
+MAY show the pairing pattern only for the first 30 seconds of a window and after
+each press.
 
 ## 12. Firmware updates
 
