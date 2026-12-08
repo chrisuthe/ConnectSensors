@@ -181,14 +181,17 @@ def join_hint(profile: str, label: str = "") -> bytes:
 
 def join_hint_of(frame: bytes) -> bytes | None:
     """The hint of a well-formed JOIN, without keys; None for any other frame, or a JOIN
-    whose hint_len is over JOIN_HINT_MAX or does not fit the frame (02 section 11.1).
-    The hint is unverified until a root key set verifies the MIC."""
+    whose hint_len is over JOIN_HINT_MAX, does not fit the frame, or whose hint has a
+    byte outside 0x20-0x7E, which no sensor sends (02 section 11.1). So a caller never
+    gets control characters to show or log. The hint is unverified until a root key set
+    verifies the MIC."""
     if header_error(frame) is not None or frame[1] & 0x0F != T_JOIN:
         return None
     n = frame[HEADER_LEN]
     if n > JOIN_HINT_MAX or len(frame) < HEADER_LEN + 1 + n + 1 + MIC_LEN:
         return None
-    return frame[HEADER_LEN + 1:HEADER_LEN + 1 + n]
+    hint = frame[HEADER_LEN + 1:HEADER_LEN + 1 + n]
+    return hint if all(0x20 <= b <= 0x7E for b in hint) else None
 
 
 def seal(keys: DeviceKeys, ftype: int, ftag: bytes, fcnt: int, plaintext: bytes, hint: bytes = b"") -> bytes:

@@ -91,6 +91,11 @@ def test_malformed_hint() -> None:
     check(raises(ValueError, cf.open_frame, KEYS, short), "frame shorter than the hint claims: rejected")
     data = cf.seal(KEYS, cf.T_DATA, TAG1, 1, b"\x00")
     check(cf.join_hint_of(data) is None, "not a JOIN: no hint")
+    for bad_byte in (0x1B, 0x0A, 0x7F, 0xC3):  # ESC, newline, DEL, a UTF-8 lead byte
+        g = bytearray(join(1, b"ESPHOME door"))
+        g[15 + 8] = bad_byte
+        check(cf.join_hint_of(bytes(g)) is None, f"hint byte {bad_byte:#x}: no hint")
+        check(raises(ValueError, cf.open_frame, KEYS, bytes(g)), f"hint byte {bad_byte:#x}: rejected")
 
 
 def test_hint_only_on_join() -> None:
