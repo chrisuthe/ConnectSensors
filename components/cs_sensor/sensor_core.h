@@ -299,6 +299,8 @@ struct SensorConfig {
   // A paired sensor sends a confirmed heartbeat if none was answered for this long
   // (08 section 4.2); values above 24 hours are treated as 24 (08 section 3.3).
   uint32_t confirm_interval_s{4 * 3600};
+  // 04 section 4.5: an unpaired sensor SHOULD open a join window at boot.
+  bool join_window_at_boot{true};
 };
 
 // Receive windows and retries (01 section 4, 08 section 5).
@@ -315,6 +317,13 @@ constexpr uint64_t TX_REFUSED_MAX_US = 2000000;
 constexpr uint8_t MAX_RETRIES = 3;
 constexpr uint64_t RETRY_BASE_US[MAX_RETRIES] = {4000000, 12000000, 30000000};
 constexpr uint64_t RETRY_JITTER_US[MAX_RETRIES] = {2000000, 4000000, 10000000};
+// The join window (04 section 4.5): JOIN retransmissions after the 08 section 5
+// schedule, until 10 minutes after the window opened or a press last restarted it.
+constexpr uint64_t JOIN_WINDOW_US = 600000000;
+constexpr uint64_t WINDOW_RETRY_BASE_US = 30000000;
+constexpr uint64_t WINDOW_RETRY_JITTER_US = 10000000;
+// A press retransmits the JOIN only this long after the last transmission ended (02 section 8.3).
+constexpr uint64_t PRESS_RETRANSMIT_GAP_US = 4000000;
 constexpr uint8_t SYNC_AFTER_UNDELIVERED = 3;
 constexpr uint64_t LOST_CONTACT_BACKOFF_US[4] = {60000000ULL, 300000000ULL, 900000000ULL, 3600000000ULL};
 constexpr uint8_t MAX_PENDING_HEARTBEATS = 4;
@@ -415,6 +424,8 @@ class SensorCore {
   uint64_t next_wake_us(bool precompute = true) const;
 
   PairingState state() const { return this->state_; }
+  // JOINING, before the join window's end (04 section 4.5).
+  bool join_window_open() const;
   // A KEY_EXCHANGE was accepted and loop() is still computing its shared secret; the
   // state is JOINING until k_session exists (04 section 4.4 step 4).
   bool exchanging() const { return this->exchange_pending_; }
@@ -524,6 +535,7 @@ class SensorCore {
   void window_closed_(uint64_t now);
   void finish_answered_(uint64_t now);
   void finish_undelivered_(uint64_t now);
+  void open_join_window_(uint64_t now);
   void finish_unconfirmed_();
   void schedule_heartbeat_(uint64_t now);
   uint64_t cap_heartbeat_(uint64_t at) const;
@@ -577,6 +589,7 @@ class SensorCore {
 
   // Work waiting to be sent.
   bool want_join_{false};
+  uint64_t join_window_end_us_{0};
   bool press_pending_{false};  // a press while paired; the next state uplink carries it
   bool want_session_first_{false};
   bool want_state_{false};

@@ -799,6 +799,9 @@ void SensorCore::begin() {
     // 08 section 9: HEARTBEAT_CONFIRMED, or SYNC without a clock, with firmware_version.
     this->boot_uplink_ = true;
     this->schedule_heartbeat_(this->clock_.now_us());
+  } else if (this->state_ == PairingState::UNPAIRED && this->config_.join_window_at_boot) {
+    // 04 section 4.5: a boot, not a wake (resume() never gets here).
+    this->open_join_window_(this->clock_.now_us());
   }
 }
 
@@ -985,17 +988,45 @@ bool SensorCore::send_event(const Reading &r, bool confirmed) {
   return true;
 }
 
-void SensorCore::short_press() {
+void SensorCore::open_join_window_(uint64_t now) {
   switch (this->state_) {
     case PairingState::UNPAIRED:
-      // 04 section 4.4 step 2: a fresh key pair for every JOIN. loop() computes the
+      // 04 section 4.4 step 2: a fresh key pair for every window. loop() computes the
       // public key, and the JOIN goes out once it and the JOIN's tag are ready.
       this->wipe_ephemeral_();
       this->random_.fill(this->ephemeral_private_, 32);
       this->ephemeral_pending_ = true;
       this->state_ = PairingState::JOINING;
       this->want_join_ = true;
+      this->join_window_end_us_ = now + JOIN_WINDOW_US;
       this->emit_(SensorEvent::PAIRING_STARTED);
+      break;
+    case PairingState::JOINING:
+      // 04 section 4.5: once KEY_EXCHANGE is accepted, pairing ends on its own.
+      if (this->exchange_pending_)
+        break;
+      // The same JOIN, never a new key pair: restart the 10 minutes and, past the
+      // 4 s gap, retransmit at once (02 section 8.3).
+      this->join_window_end_us_ = now + JOIN_WINDOW_US;
+      if (this->phase_ == Phase::WAIT_RETRY && this->cur_.purpose == Purpose::JOIN &&
+          now - this->cur_.last_done_us >= PRESS_RETRANSMIT_GAP_US)
+        this->retry_at_us_ = now;
+      this->emit_(SensorEvent::PAIRING_STARTED);
+      break;
+    default:
+      break;
+  }
+}
+
+bool SensorCore::join_window_open() const {
+  return this->state_ == PairingState::JOINING && this->clock_.now_us() < this->join_window_end_us_;
+}
+
+void SensorCore::short_press() {
+  switch (this->state_) {
+    case PairingState::UNPAIRED:
+    case PairingState::JOINING:
+      this->open_join_window_(this->clock_.now_us());
       break;
     case PairingState::PAIRED:
       // 04 section 4.5: a range test that disturbs nothing.
@@ -1003,7 +1034,7 @@ void SensorCore::short_press() {
       this->report(true);
       break;
     default:
-      // 04 section 4.5: pairing is under way and ends on its own.
+      // 04 section 4.5: SESSION; pairing is under way and ends on its own.
       break;
   }
 }
@@ -1020,6 +1051,8 @@ void SensorCore::factory_reset() {
   this->erase_blob_(Blob::SETTINGS, 2);
   this->heartbeat_minutes_ = this->config_.heartbeat_minutes;
   this->emit_(SensorEvent::FACTORY_RESET);
+  // 04 section 4.5: a join window opens when the reset completes.
+  this->open_join_window_(this->clock_.now_us());
 }
 
 bool SensorCore::immediate_work_() const {
@@ -1121,6 +1154,11 @@ void SensorCore::loop() {
         this->phase_ = Phase::IDLE;
         this->start_next_(now);
       } else if (now >= this->retry_at_us_) {
+        // 04 section 4.5: a JOIN retry due after the window's end is not sent.
+        if (this->cur_.purpose == Purpose::JOIN && now >= this->join_window_end_us_) {
+          this->finish_undelivered_(now);
+          break;
+        }
         if (!this->budget_allows_(this->radio_.airtime_us(this->cur_.len), now)) {
           this->retry_at_us_ = now + 1000000;
           break;
@@ -1416,6 +1454,12 @@ void SensorCore::window_closed_(uint64_t now) {
     this->phase_ = Phase::WAIT_RETRY;
     return;
   }
+  if (u.purpose == Purpose::JOIN && now < this->join_window_end_us_) {
+    // 04 section 4.5: after the schedule, every 30 s plus 0-10 s until the window ends.
+    this->retry_at_us_ = now + WINDOW_RETRY_BASE_US + this->jitter_(WINDOW_RETRY_JITTER_US);
+    this->phase_ = Phase::WAIT_RETRY;
+    return;
+  }
   this->finish_undelivered_(now);
 }
 
@@ -1442,7 +1486,8 @@ void SensorCore::finish_undelivered_(uint64_t now) {
   this->phase_ = Phase::IDLE;
   switch (this->cur_.purpose) {
     case Purpose::JOIN:
-      // 04 section 4.4: discard the key pair and wait for the button again.
+      // 04 sections 4.4 and 4.5: the window ended unanswered; discard the key pair and
+      // wait for the button again.
       this->wipe_ephemeral_();
       this->state_ = PairingState::UNPAIRED;
       this->emit_(SensorEvent::PAIRING_FAILED);
