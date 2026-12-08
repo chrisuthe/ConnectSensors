@@ -284,9 +284,9 @@ dropped today.
 - The server parses it and enters `SCANNED`, as today.
 - It also tries the new root key set on every held nearby-device frame.
 - **On a match:**
-  - It handles that frame exactly as a `JOIN` received now (04 section 4.4
-    step 3): pending exchange, root counter, `KEY_EXCHANGE` cached.
-  - The sensor's next retransmission gets the cached answer.
+  - Nothing is built from the held frame. The sensor's next retransmission
+    (within 40 s, or at once after a press) is identified and answered as usual
+    (04 section 4.4 step 3). One code path, at the cost of one repeat interval.
   - The form says the code matches and the device will pair on its next call.
 - **No match:**
   - The form says it is waiting for the device ("power it on or press its
@@ -331,7 +331,7 @@ answering a retransmitted frame after 3 answers or 60 s (07 section 4 step 5,
 - The server puts that device in `SCANNED` with the keys it already holds.
 - It keeps the old record until the new pairing completes (04 section 4.4 steps 1
   and 6).
-- It then handles the held frame as in step 3.
+- The sensor's next retransmission is then identified and answered as in step 3.
 - The device keeps its Home Assistant device and entities.
 
 ### 5.4 Home Assistant surfaces
