@@ -1,8 +1,9 @@
 # `cs_sensor`: ConnectSensors sensor firmware
 
 The sensor side of the ConnectSensors protocol as an ESPHome external component:
-a ConnectSensors sensor is a YAML file. It runs on ESP32 with an SX126x or SX127x
-radio, mains powered or on ESP32 `deep_sleep`. nRF52 is next (#38).
+a ConnectSensors sensor is a YAML file. It runs on ESP32 and on nRF52 with an
+SX126x or SX127x radio, mains powered or on `deep_sleep`. The nRF52 notes are in
+"nRF52" below.
 
 Specification: [02 Frame format](../../spec/02-frame-v1.md),
 [03 Payload](../../spec/03-payload-v1.md), [04 Pairing](../../spec/04-pairing.md)
@@ -135,6 +136,39 @@ the counter jumps. A paired sensor then sends one confirmed uplink with
 
 Its answer sets the clock, and `TIME_UNSURE` clears from the next uplink.
 
+### nRF52
+
+`examples/sensor-heltec-rc52.yaml` is the nRF52 example (Heltec RadioCore RC52-62,
+nRF52840 + SX1262). The component is the same; these parts differ from ESP32:
+
+- **Sleep keeps RAM.** ESPHome's timed `deep_sleep` on nRF52 idles the chip and
+  returns when the time is up; nothing reboots. So there is no snapshot and no
+  `resume()`: the core, its timers and the readings carry on after the sleep, and
+  the log says `Woke from deep sleep after N s, by the timer` or `by a pin`. Only a
+  reset is a boot (`Started`).
+- **Pins wake it through their interrupts.** `deep_sleep` has no `wakeup_pin` on
+  nRF52. A `gpio` binary sensor's interrupt ends the sleep, so every reading input
+  and the pairing button wake it without further configuration. A debounce filter
+  only delivers the edge once the loop runs again, so the component stays awake
+  for one second after every sleep; keep `delayed_on_off` well under that.
+- **A sleep can end up to a second early.** ESPHome sleeps in one-second steps and
+  loses a step when something else wakes the main thread. The component just
+  plans again.
+- **The clock.** The monotonic clock is Zephyr's uptime, which runs through sleep.
+  No clock survives a reset, so Unix time is the time the server last set plus the
+  uptime since, and every boot sends `SYNC` with `TIME_UNSURE`.
+- **Storage.** ESPHome preferences are Zephyr settings on NVS, eight 4 KB pages
+  on an nRF52840. `save()` commits before it returns, as on ESP32. A factory reset
+  overwrites the blobs with zeros, which load as absent.
+- **Randomness.** `random_bytes()` is `sys_rand_get()` on the nRF52's hardware RNG
+  (`CONFIG_ENTROPY_DEVICE_RANDOM_GENERATOR`), and needs no seed.
+- **Flashing while it sleeps.** ESPHome handles the 1200 bps touch that enters the
+  bootloader on its main loop, which a sleep blocks. Wake the sensor first (the
+  pairing button, or RESET), then upload. An unpaired sensor sleeps for a day.
+- **A warning at every wake.** ESPHome logs that `cs_sensor` "took a long time for
+  an operation", because the sleep runs inside the component's loop. It is
+  harmless.
+
 **Battery readings without a battery.** `battery_voltage` reports whatever the
 board's divider sees. With no cell fitted, a Heltec V3 on USB reads close to 0 V,
 which means "no battery", not a flat one. The example drives ADC_Ctrl (GPIO37) low
@@ -163,8 +197,8 @@ seed is ratcheted forward. `rand()` is never used.
 The noise source takes over the ADC and powers it down afterwards, and ESP-IDF
 requires it to be done before the ADC driver is set up. So `cs_sensor` sets up
 just before ADC sensors (setup priority `DATA + 1`), and its `loop()` uses the
-radio only once the radio has set up. On nRF52, `random_bytes()` is a hardware
-TRNG and needs no seed.
+radio only once the radio has set up. On nRF52, `random_bytes()` is the hardware
+RNG and needs no seed (see "nRF52").
 
 ## Protocol core
 
@@ -228,7 +262,7 @@ Tests: [`tests/sensor_core`](../../tests/sensor_core), run with
 ## Platform interfaces
 
 The core never calls the platform directly; the ESPHome component supplies
-(on ESP32):
+(on ESP32; "nRF52" above lists what differs there):
 
 | Interface | Provides | ESPHome component |
 |---|---|---|
@@ -332,10 +366,13 @@ Where the spec is silent or ambiguous, the core takes the conservative reading:
 
 ## Not done yet
 
-- nRF52 (#38): its clock, storage and sleep notes. The component is ESP32-only
-  until then.
+- nRF52 sleep and active current, and so battery life (#38): not measured.
+- Flash wear on nRF52 from counter reservation: not measured. The write rate is
+  the one in "Flash wear".
 - Channel activity detection before transmitting (08 section 4.3, a SHOULD).
-- Key generation times on nRF52, not measured yet (#38). All key work is
-  sliced; the debug log gives each job's time, slices and longest slice.
+- Key times on nRF52 (#38): on the RC52 the JOIN key pair takes 50 to 53 ms in
+  12 or 13 slices and the Ed25519 tag 54 ms in 13, longest slice 4.5 ms. The key
+  exchange's shared secret is not measured yet. All key work is sliced; the debug
+  log gives each job's time, slices and longest slice.
 - User feedback on an LED (08 section 11). The events are logged; there is no
   automation trigger yet.
