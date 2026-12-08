@@ -80,6 +80,24 @@
       ]
     },
     {
+      "name": "battery_charging",
+      "encoded": "ff0748ff0b01",
+      "decoded": [
+        {
+          "channel": 255,
+          "kind": 7,
+          "name": "battery_percent",
+          "value": 72
+        },
+        {
+          "channel": 255,
+          "kind": 11,
+          "name": "charging",
+          "value": 1
+        }
+      ]
+    },
+    {
       "name": "button_long",
       "encoded": "000803",
       "decoded": [
