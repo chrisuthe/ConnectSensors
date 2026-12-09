@@ -24,6 +24,13 @@ def s(v):
     return "nullptr" if v is None else f'"{v}"'
 
 
+def cstr(text):
+    """A C string literal of text's UTF-8 bytes; octal escapes outside printable ASCII."""
+    body = "".join(chr(b) if 0x20 <= b <= 0x7E and b not in (0x22, 0x5C) else "\\" + f"{b:03o}"
+                   for b in text.encode())
+    return f'"{body}"'
+
+
 def raw_value(d):
     """The value bytes of a decoded reading, as encoded (without a class 3 length)."""
     kind, value = d["kind"], d["value"]
@@ -67,6 +74,16 @@ def main():
     for f in frames["frames"]:
         out.append(f'  {{"{f["name"]}", {"true" if f["keys"] == "root" else "false"}, {f["type"]}, {f["fcnt"]}u, '
                    f'"{f["tag"]}", "{f["plaintext"]}", "{f["frame"]}"}},')
+    out.append("};")
+    out.append("")
+
+    # 02 section 11.1: JOIN hints, sealed with the root keys like the vector JOIN.
+    out.append("struct JoinHintVector { const char *name; const char *profile; const char *label; const char *hint;"
+               " unsigned fcnt; const char *tag; const char *plaintext; const char *frame; };")
+    out.append("static const JoinHintVector JOIN_HINT_VECTORS[] = {")
+    for h in frames["join_hints"]:
+        out.append(f'  {{"{h["name"]}", {cstr(h["profile"])}, {cstr(h["label"])}, "{h["hint"]}", {h["fcnt"]}u, '
+                   f'"{h["tag"]}", "{h["plaintext"]}", "{h["frame"]}"}},')
     out.append("};")
     out.append("")
 

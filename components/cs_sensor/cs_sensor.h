@@ -254,6 +254,7 @@ class CSSensor : public Component
   bool radio_up_{false};
   bool running_{false};
   bool warm_{false};
+  bool woke_{false};  // this start was a deep-sleep wake (ESP32)
   float last_rssi_{NAN};
   float last_snr_{NAN};
   bool signal_fresh_{false};

@@ -32,7 +32,9 @@ def main(root: str) -> int:
     frame = bytes.fromhex(join["frame"])
     h, pt = cs.open_frame(keys, frame)
     assert (h.ftype, h.fcnt, pt.hex()) == (cs.T_JOIN, join["fcnt"], join["plaintext"])
-    assert cs.seal(keys, h.ftype, h.tag, h.fcnt, pt) == frame
+    hint = cs.join_hint_of(frame)  # a JOIN's readable hint (02 section 11.1)
+    assert hint is not None and hint.hex() == join["hint"]
+    assert cs.seal(keys, h.ftype, h.tag, h.fcnt, pt, hint) == frame
     assert h.tag == cs.bootstrap_tag(keys.k_dev_tag, h.fcnt)
     session = cs.keys_from(bytes.fromhex(fv["derived"]["k_session"]), bytes.fromhex(inputs["dev_eui"]))
     epoch = cs.epoch_of(inputs["time"])

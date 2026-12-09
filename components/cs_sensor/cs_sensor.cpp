@@ -1,5 +1,6 @@
 #include "cs_sensor.h"
 
+#include "esphome/core/application.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 
@@ -346,6 +347,12 @@ void CSSensor::setup() {
     this->sx127x_->register_listener(this);
 #endif
 
+  // 02 section 11.1: every JOIN names the profile and this device, so the server can
+  // show it before the code is entered. An empty name's c_str() may be null.
+  const auto &friendly = App.get_friendly_name();
+  const auto &name = App.get_name();
+  const char *label = !friendly.empty() ? friendly.c_str() : !name.empty() ? name.c_str() : nullptr;
+  this->config_.join_hint_len = uint8_t(make_join_hint(this->profile_, label, this->config_.join_hint));
   this->core_ = std::make_unique<SensorCore>(this->config_, this->clock_, this->radio_, this->storage_, this->random_);
   this->core_->on_event = [this](SensorEvent e) { this->on_event_(e); };
 
@@ -358,6 +365,7 @@ void CSSensor::setup() {
     bool by_button = false;
 #ifdef USE_ESP32
     woke = esp_reset_reason() == ESP_RST_DEEPSLEEP;
+    this->woke_ = woke;
 #if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(6, 0, 0)
     by_button = esp_sleep_get_wakeup_causes() & (1u << ESP_SLEEP_WAKEUP_EXT1);
 #else
@@ -768,7 +776,8 @@ void CSSensor::loop() {
     if (!this->warm_) {
       for (auto &src : this->readings_)
         src.boot(now);
-      this->core_->begin();
+      // A wake whose warm state was lost still opens no join window (04 section 4.5).
+      this->core_->begin(!this->woke_);
     }
     ESP_LOGI(TAG, "%s, %s", this->warm_ ? "Woke from deep sleep" : "Started",
              this->core_->state() == PairingState::PAIRED ? "paired" : "not paired");

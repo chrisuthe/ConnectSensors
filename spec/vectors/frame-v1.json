@@ -116,6 +116,52 @@
       }
     ]
   },
+  "join_hints": [
+    {
+      "name": "join_hint_empty",
+      "note": "a profile over 30 bytes: no hint, hint_len 0",
+      "profile": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "label": "door",
+      "hint": "",
+      "fcnt": 1,
+      "tag": "222b42cec0e14ae7",
+      "plaintext": "02ff0d50ce3f52e043aea631c9abb0a3e771520b951111d5dfb6b0b97fb9336c7f",
+      "frame": "c515222b42cec0e14ae70000000100fda8f887c89ecaf10686a841d3c606aed6339a169ce07fa74501e9c6eab012cbfcb8e8d279aa1e1c47"
+    },
+    {
+      "name": "join_hint_profile",
+      "note": "profile only",
+      "profile": "CS.CONTACT-1",
+      "label": "",
+      "hint": "43532e434f4e544143542d31",
+      "fcnt": 1,
+      "tag": "222b42cec0e14ae7",
+      "plaintext": "02ff0d50ce3f52e043aea631c9abb0a3e771520b951111d5dfb6b0b97fb9336c7f",
+      "frame": "c515222b42cec0e14ae7000000010c43532e434f4e544143542d31fda8f887c89ecaf10686a841d3c606aed6339a169ce07fa74501e9c6eab012cbfcd24dfc2d82dc069d"
+    },
+    {
+      "name": "join_hint_label",
+      "note": "profile, a space and the label",
+      "profile": "ESPHOME",
+      "label": "lora-door-rc52",
+      "hint": "455350484f4d45206c6f72612d646f6f722d72633532",
+      "fcnt": 1,
+      "tag": "222b42cec0e14ae7",
+      "plaintext": "02ff0d50ce3f52e043aea631c9abb0a3e771520b951111d5dfb6b0b97fb9336c7f",
+      "frame": "c515222b42cec0e14ae70000000116455350484f4d45206c6f72612d646f6f722d72633532fda8f887c89ecaf10686a841d3c606aed6339a169ce07fa74501e9c6eab012cbfcf3c51897c001c934"
+    },
+    {
+      "name": "join_hint_non_ascii",
+      "note": "each UTF-8 byte outside 0x20-0x7E becomes '?'",
+      "profile": "ESPHOME",
+      "label": "K\u00fcche",
+      "hint": "455350484f4d45204b3f3f636865",
+      "fcnt": 1,
+      "tag": "222b42cec0e14ae7",
+      "plaintext": "02ff0d50ce3f52e043aea631c9abb0a3e771520b951111d5dfb6b0b97fb9336c7f",
+      "frame": "c515222b42cec0e14ae7000000010e455350484f4d45204b3f3f636865fda8f887c89ecaf10686a841d3c606aed6339a169ce07fa74501e9c6eab012cbfc786e83b7264dcc17"
+    }
+  ],
   "frames": [
     {
       "name": "join",
@@ -125,7 +171,8 @@
       "fcnt": 1,
       "tag": "222b42cec0e14ae7",
       "plaintext": "02ff0d50ce3f52e043aea631c9abb0a3e771520b951111d5dfb6b0b97fb9336c7f",
-      "frame": "c515222b42cec0e14ae700000001fda8f887c89ecaf10686a841d3c606aed6339a169ce07fa74501e9c6eab012cbfc7b749c1e82380318"
+      "hint": "43532e434f4e544143542d312046726f6e7420646f6f72",
+      "frame": "c515222b42cec0e14ae7000000011743532e434f4e544143542d312046726f6e7420646f6f72fda8f887c89ecaf10686a841d3c606aed6339a169ce07fa74501e9c6eab012cbfc9ca05b48650d1fd3"
     },
     {
       "name": "downlink_key_exchange",

@@ -16,7 +16,9 @@ Early development: the spec is a draft and nothing is ready for real deployments
   6.6 ms after their receive window opens, against a 0-81 ms budget (spec 01
   section 4.1).
 - **Sensor (`cs_sensor`):** working on ESP32 (Heltec V3). It pairs, sends confirmed
-  state changes and deep-sleeps. Its key work (tags, the pairing key exchange) runs
+  state changes and deep-sleeps. Unpaired, it offers itself for 10 minutes after
+  power-on, naming its profile and device name, so the server can show it before
+  the pairing code is entered. Its key work (tags, the pairing key exchange) runs
   in slices of about 4 ms per loop pass, so it never blocks ESPHome's loop. On nRF52
   it runs on the Heltec RC52, where it pairs over LoRa alone and shows pairing and
   button feedback on the LED; current and battery life are not measured yet

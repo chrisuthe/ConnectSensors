@@ -1,6 +1,6 @@
 # ConnectSensors - Design
 
-Status: draft v0.1 (November 2026)
+Status: draft v0.1 (December 2026)
 
 ConnectSensors is an open, freely distributed sensor network for Home Assistant.
 Battery sensors talk LoRa. Any ESPHome node with a LoRa radio forwards every
@@ -220,9 +220,11 @@ Pairing is in [spec/04-pairing.md](../spec/04-pairing.md) and readings in
   and its state entities become unavailable. Silence is never shown as "closed"
   or "dry". Devices heard by only one proxy are flagged.
 - **Home Assistant:** config flow for the network, proxies (with a generated key
-  and YAML snippet) and devices (pairing code); profile-driven entities; proxies
+  and YAML snippet) and devices (a nearby device shown by its `JOIN` hint, then its
+  pairing code); profile-driven entities; proxies
   merge with their ESPHome devices; actions, events and repair issues.
-- **Sensors:** debounced state changes, heartbeats with full state and jitter, a
+- **Sensors:** a 10-minute join window at power-on, after a reset or on a press;
+  debounced state changes, heartbeats with full state and jitter, a
   confirmed uplink at least daily, up to three retries, automatic `SYNC` after
   repeated failures, never giving up. A contact sensor uses about 80 mAh a year.
 

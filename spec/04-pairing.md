@@ -147,8 +147,8 @@ section 8), and the user pairs it again (4.4, step 1).
 
 | State | Behavior | Leaves when |
 |---|---|---|
-| `UNPAIRED` | No session. Sends `JOIN` when the user presses the pairing button (section 4.5). | The button is pressed (`JOINING`) |
-| `JOINING` | Has sent `JOIN` and holds its ephemeral private key. After accepting `KEY_EXCHANGE`, derives `k_session` from it (4.4, step 4). | It has derived `k_session` (`SESSION`), the shared value is all zeros (`UNPAIRED`, 02 section 5.3), or the `JOIN` goes unanswered (`UNPAIRED`, section 4.4) |
+| `UNPAIRED` | No session. Sends `JOIN` in a join window: at boot, after a factory reset, or when the user presses the pairing button (section 4.5). | A join window opens (`JOINING`) |
+| `JOINING` | Has sent `JOIN` and holds its ephemeral private key. After accepting `KEY_EXCHANGE`, derives `k_session` from it (4.4, step 4). | It has derived `k_session` (`SESSION`), the shared value is all zeros (`UNPAIRED`, 02 section 5.3), or its join window ends with the `JOIN` unanswered (`UNPAIRED`, section 4.4) |
 | `SESSION` | Provisional. Has `k_session` and a clock set by `KEY_EXCHANGE`. Sends one confirmed uplink with normal tags (4.4, step 5). | It accepts a downlink under the session key set (`PAIRED`), or that uplink goes unanswered (`UNPAIRED`, below) |
 | `PAIRED` | Has `k_session`. Normal operation (08). | It accepts `LEAVE` (`UNPAIRED`, section 6.1) |
 
@@ -190,7 +190,8 @@ the downlink's commands. A `LEAVE` in it is therefore executed as in `PAIRED`
 **Restart.** Only `PAIRED` is kept across a restart (section 4.6). A sensor that
 restarts in `JOINING` or `SESSION` MUST come back in `UNPAIRED`, keeping its root
 floor; the ephemeral private key and any `k_session` from the unfinished pairing
-are gone. The next button press sends a `JOIN` with a new `sensor_pub`, which
+are gone. The next `JOIN`, from the join window it opens at boot or after a
+press, has a new `sensor_pub`, which
 replaces the server's pending exchange (section 4.2).
 
 ### 4.4 Steps
@@ -201,10 +202,12 @@ replaces the server's pending exchange (section 4.2).
    device with that `dev_eui` is already paired, the server MUST ask the user
    whether to re-pair it, and on confirmation keep the old record until the new
    pairing completes.
-2. **JOIN.** The user presses the sensor's pairing button near one of the
-   owner's proxies. The sensor generates a fresh X25519 key pair, sends `JOIN`
-   (02 section 11.1) under its root key set with its bootstrap tag, and enters
-   `JOINING`. It keeps its root floor (02 section 8.4): only a factory reset
+2. **JOIN.** The sensor opens a join window (4.5): at boot, after a factory
+   reset, or when the user presses its pairing button, within range of one of
+   the owner's proxies. It generates a fresh X25519 key pair, sends `JOIN` (02
+   section 11.1) with its hint, under its root key set with its bootstrap tag,
+   and enters `JOINING`. Steps 1 and 2 may happen in either order: the `JOIN`
+   repeats through the window until the server, holding the code, answers it. It keeps its root floor (02 section 8.4): only a factory reset
    clears it.
 3. **KEY_EXCHANGE.** The server identifies the frame by trying the root key sets
    of `SCANNED` and `EXCHANGED` devices (02 section 11.3). It generates its own
@@ -240,28 +243,53 @@ replaces the server's pending exchange (section 4.2).
    commands in it. A state change that arrived during pairing goes out next.
 
 Retries and timeouts within each step follow the confirmed-uplink rules in 08.
-If the sensor gets no answer to `JOIN` after its retries, it MUST discard the
+If the sensor's join window ends with its `JOIN` unanswered, it MUST discard the
 ephemeral key pair and return to `UNPAIRED`. If it gets no answer to the first
 session uplink, pairing fails as in 4.3. Pressing the button again starts over
 with a new key pair.
 
 ### 4.5 Pairing button
 
-- A short press while `UNPAIRED` starts pairing.
+- A short press while `UNPAIRED` opens a join window (below).
 - A short press while `PAIRED` SHOULD send a `DATA_CONFIRMED` with the current
   state, so the user can test range without disturbing anything.
-- A short press while `JOINING` or `SESSION` MUST NOT send a frame or change the
-  pairing state. Pairing is already under way and ends on its own (section 4.3),
-  after which a press starts over. Restarting `JOIN` instead would discard an
-  exchange that may be about to complete and spend a root counter value on the
-  server (02 section 8.4) for every press.
+- A short press while `JOINING` whose `JOIN` is still unanswered restarts the
+  join window's 10 minutes and, if its last transmission ended at least 4 seconds
+  earlier, retransmits the `JOIN` at once (02 section 8.3). It MUST NOT generate
+  a new key pair or send a new `JOIN`.
+- A short press while `JOINING` after `KEY_EXCHANGE` was accepted, or while
+  `SESSION`, MUST NOT send a frame or change the pairing state. Pairing is
+  already under way and ends on its own (section 4.3), after which a press starts
+  over. Restarting `JOIN` instead would discard an exchange that may be about to
+  complete and spend a root counter value on the server (02 section 8.4) for
+  every press.
 - Holding the button for 10 seconds is a factory reset (section 6.2), in every
   state. The sensor MUST carry out the reset when the 10 seconds have passed,
   while the button is still held, and SHOULD confirm it (08 section 11) so the
   user knows to let go. A press released earlier is not a reset.
-- A sensor MUST NOT send `JOIN` on its own while `UNPAIRED`, except that it MAY
-  send one `JOIN` after its very first power-on, to make out-of-the-box pairing
-  one step shorter.
+- A sensor MUST NOT send `JOIN` outside a join window.
+
+**Join window.** A sensor in `UNPAIRED` opens a join window:
+
+- SHOULD at boot (08 section 9). A wake from sleep that is not a boot does not
+  open one.
+- SHOULD when a factory reset completes (section 6.2).
+- MUST on a short press.
+
+In a window the sensor generates one key pair and sends one `JOIN` (4.4, step 2).
+It retransmits that `JOIN` as identical bytes (02 section 8.3): first on the 08
+section 5 schedule, then every 30 seconds plus a random 0-10 seconds, until the
+`JOIN` is answered or the window ends, 10 minutes after it opened or after the
+press that last restarted it. A retry due after the window has ended is not sent,
+and the `JOIN` is then unanswered (4.4). Retransmissions use no counter value on
+either side, and the server answers each with its cached `KEY_EXCHANGE` (4.2,
+07 section 5.1).
+
+The window lets the user enter the code before or after the sensor is powered:
+the server can show a `JOIN` it cannot yet read by its hint (02 section 11.1) and
+answer it once the code is entered. It is as long as the server's `SCANNED`
+deadline (4.2), and opens only at boot, at a reset or on a press, so a sensor
+left unpaired does not keep transmitting.
 
 10 seconds is long enough that a short press, a press held while fitting the
 batteries or mounting the device, or a child playing with it does not erase the
