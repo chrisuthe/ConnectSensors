@@ -264,7 +264,7 @@ cs_sensor:
   radio_id: lora
   region: US915
   pairing_code: !secret cs_rc52_pairing_code
-  heartbeat: 60min
+  heartbeat: 30min
   firmware_version: "0.1.0"
   pairing_button: pair_button
   battery: battery_level
