@@ -1,5 +1,6 @@
 // Host unit tests for the cs_sensor core. Build and run with:  make -C tests/sensor_core
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>

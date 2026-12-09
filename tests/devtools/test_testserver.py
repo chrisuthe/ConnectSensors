@@ -369,13 +369,15 @@ def pairing_main() -> int:
             sensor = cs.SensorPairing(SENSOR_ROOT, SENSOR_EUI)
             join = sensor.join(1, bytes([0x42]) * 32)
             dl = uplink(proxy, join)
+            ke_at = time.time()
             check(dl is not None and sensor.downlink(dl) == "accept",
                   "pairing: KEY_EXCHANGE accepted by the sensor")
             root_fcnt = cs.parse_header(dl).fcnt if dl else 0
             check(root_fcnt > 1_700_000_000, "pairing: root counter starts above any earlier run's")
 
-            # 04 section 4.2: a retransmitted JOIN gets the same frame back, byte for byte.
-            time.sleep(cs.MERGE_WINDOW_MS / 1000 + 0.2)
+            # 04 section 4.2: a retransmitted JOIN gets the same frame back, byte for byte,
+            # answered again at most once per JOIN_ANSWER_GAP_MS (07 section 4, step 5).
+            time.sleep(cs.JOIN_ANSWER_GAP_MS / 1000 + 0.2)
             check(uplink(proxy, join) == dl, "pairing: retransmitted JOIN answered with the cached frame")
 
             # Steps 5-7: the first session uplink, with a normal tag from KEY_EXCHANGE's
@@ -383,7 +385,7 @@ def pairing_main() -> int:
             # and is answered under the session keys, which completes the sensor's pairing.
             _, ke_pt = cs.open_frame(sensor.root, dl) if dl else (None, bytes(9))
             server_time = struct.unpack(">I", ke_pt[4:8])[0]
-            check(abs(server_time - time.time()) < 5, "pairing: server_time is the server's clock")
+            check(abs(server_time - ke_at) < 5, "pairing: server_time is the server's clock")
             session = cs.keys_from(sensor.k_session, SENSOR_EUI)
             hb = sensor.uplink(cs.T_HEARTBEAT_CONFIRMED, 2, server_time,
                                bytes([cs.UF_DL_ACK]) + cs.encode_reading(0, 0x01, 1) +
