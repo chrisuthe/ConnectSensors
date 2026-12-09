@@ -37,7 +37,7 @@ The size of `value` follows from the top two bits of `kind`:
 - `channel` identifies a sensing element on the device (for example, the second
   of two temperature probes). Channels `0x00`-`0xFE` are defined by the device's
   profile. Channel `0xFF` is the device itself and carries diagnostics: battery,
-  firmware version, uptime.
+  charging, firmware version, uptime.
 - A payload MUST NOT contain the same `(channel, kind)` pair twice. A receiver
   that meets a repeated pair MUST treat the whole payload as invalid, since it
   cannot tell which value is current.
@@ -70,6 +70,7 @@ warming up).
 | `0x08` | `button` | uint8 | Event: 1 press, 2 double press, 3 long press, 4 release | - |
 | `0x09` | `enum` | uint8 | Generic enumeration; labels from the profile | `0xFF` |
 | `0x0A` | `percent` | uint8 | Generic 0-100 % | `0xFF` |
+| `0x0B` | `charging` | uint8 | 0 not charging, 1 charging | `0xFF` |
 
 ### 4.2 Size class 1 (2 bytes)
 
@@ -117,6 +118,9 @@ assigned.
   a server recovers the full state from any one heartbeat.
 - Every heartbeat MUST include `battery_percent` or `battery_voltage` on channel
   `0xFF`, unless the device is mains powered.
+- `charging` on channel `0xFF` is 1 while the battery takes charge and 0 otherwise,
+  which includes running on external power with the battery full. A device that
+  cannot tell does not send it.
 - A sensor SHOULD include `firmware_version` on channel `0xFF` in the first
   heartbeat after boot.
 - State changes that matter for safety or security (contact, leak, motion,
@@ -153,6 +157,7 @@ Used when a device's profile does not override a channel (section 9).
 | `button` | `event` | `button` | - | Event types `press`, `double_press`, `long_press`, `release` |
 | `enum` | `sensor` | `enum` | - | Options from the profile |
 | `percent` | `sensor` | none | % | |
+| `charging` | `binary_sensor` | `battery_charging` | - | Diagnostic |
 | `temperature` | `sensor` | `temperature` | Celsius | State class measurement |
 | `humidity` | `sensor` | `humidity` | % | Measurement |
 | `battery_voltage` | `sensor` | `voltage` | mV | Diagnostic |
