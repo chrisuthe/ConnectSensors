@@ -101,18 +101,47 @@ static void make_nonce(const KeySet &keys, uint32_t fcnt, uint8_t type, uint8_t 
 }
 
 bool seal_frame(const KeySet &keys, uint8_t type, const uint8_t tag[TAG_LEN], uint32_t fcnt,
-                const uint8_t *plaintext, size_t len, uint8_t *out, size_t &out_len) {
+                const uint8_t *plaintext, size_t len, uint8_t *out, size_t &out_len, const uint8_t *hint,
+                size_t hint_len) {
   if (len < 1 || len > PAYLOAD_MAX || type == 0 || type > 0xF)
+    return false;
+  if (hint_len > JOIN_HINT_MAX || (hint_len > 0 && type != T_JOIN))
     return false;
   out[0] = FRAME_MAGIC;
   out[1] = uint8_t(FRAME_VERSION << 4 | type);
   std::memcpy(out + 2, tag, TAG_LEN);
   put32(out + 10, fcnt);
+  // 02 section 11.1: a JOIN's hint_len and hint follow the header, inside the AAD.
+  size_t aad = FRAME_HEADER;
+  if (type == T_JOIN) {
+    out[aad++] = uint8_t(hint_len);
+    if (hint_len > 0)
+      std::memcpy(out + aad, hint, hint_len);
+    aad += hint_len;
+  }
   uint8_t nonce[13];
   make_nonce(keys, fcnt, type, nonce);
-  ccm_seal(keys.k_enc, nonce, out, FRAME_HEADER, plaintext, len, out + FRAME_HEADER);
-  out_len = FRAME_HEADER + len + FRAME_MIC;
+  ccm_seal(keys.k_enc, nonce, out, aad, plaintext, len, out + aad);
+  out_len = aad + len + FRAME_MIC;
   return true;
+}
+
+size_t make_join_hint(const char *profile, const char *label, uint8_t out[JOIN_HINT_MAX]) {
+  auto readable = [](char c) {
+    const uint8_t b = uint8_t(c);
+    return b >= 0x20 && b <= 0x7E ? b : uint8_t('?');
+  };
+  size_t n = std::strlen(profile);
+  if (n > JOIN_HINT_MAX)
+    return 0;
+  for (size_t i = 0; i < n; i++)
+    out[i] = readable(profile[i]);
+  if (label == nullptr || label[0] == '\0' || n + 1 >= JOIN_HINT_MAX)
+    return n;
+  out[n++] = ' ';
+  for (const char *c = label; *c != '\0' && n < JOIN_HINT_MAX; c++)
+    out[n++] = readable(*c);
+  return n;
 }
 
 OpenResult open_frame(const KeySet &keys, const uint8_t *frame, size_t len, FrameHeader &hdr, uint8_t *plaintext,
@@ -122,10 +151,23 @@ OpenResult open_frame(const KeySet &keys, const uint8_t *frame, size_t len, Fram
   hdr.type = frame[1] & 0x0F;
   std::memcpy(hdr.tag, frame + 2, TAG_LEN);
   hdr.fcnt = be32(frame + 10);
+  // 02 section 11.1: a JOIN's hint_len and hint are in the AAD; a bad one is malformed.
+  size_t aad = FRAME_HEADER;
+  if (hdr.type == T_JOIN) {
+    const size_t h = frame[FRAME_HEADER];
+    if (h > JOIN_HINT_MAX || len < FRAME_MIN + 1 + h)
+      return OpenResult::BAD_FRAME;
+    for (size_t i = 0; i < h; i++) {
+      const uint8_t b = frame[FRAME_HEADER + 1 + i];
+      if (b < 0x20 || b > 0x7E)
+        return OpenResult::BAD_FRAME;
+    }
+    aad += 1 + h;
+  }
   uint8_t nonce[13];
   make_nonce(keys, hdr.fcnt, hdr.type, nonce);
-  pt_len = len - FRAME_HEADER - FRAME_MIC;
-  if (!ccm_open(keys.k_enc, nonce, frame, FRAME_HEADER, frame + FRAME_HEADER, pt_len, plaintext))
+  pt_len = len - aad - FRAME_MIC;
+  if (!ccm_open(keys.k_enc, nonce, frame, aad, frame + aad, pt_len, plaintext))
     return OpenResult::BAD_MIC;
   return OpenResult::OK;
 }
@@ -460,6 +502,7 @@ void SensorCore::erase_session_() {
   this->erase_blob_(Blob::SESSION_FLOOR, 4);
   this->state_ = PairingState::UNPAIRED;
   this->want_join_ = this->want_session_first_ = this->want_state_ = this->want_state_confirmed_ = false;
+  this->press_pending_ = this->cur_.from_press = false;
   this->want_leave_heartbeat_ = this->boot_uplink_ = this->want_pending_hb_ = false;
   this->hb_armed_ = false;
   this->event_count_ = 0;
@@ -749,13 +792,16 @@ void SensorCore::finish_exchange_(const uint8_t shared[32]) {
 
 // ---- public API
 
-void SensorCore::begin() {
+void SensorCore::begin(bool boot) {
   this->load_();
   this->time_sure_ = false;  // 08 section 3.1: until a downlink is accepted since boot
   if (this->state_ == PairingState::PAIRED) {
     // 08 section 9: HEARTBEAT_CONFIRMED, or SYNC without a clock, with firmware_version.
     this->boot_uplink_ = true;
     this->schedule_heartbeat_(this->clock_.now_us());
+  } else if (boot && this->state_ == PairingState::UNPAIRED && this->config_.join_window_at_boot) {
+    // 04 section 4.5: a boot, not a wake.
+    this->open_join_window_(this->clock_.now_us());
   }
 }
 
@@ -942,24 +988,53 @@ bool SensorCore::send_event(const Reading &r, bool confirmed) {
   return true;
 }
 
-void SensorCore::short_press() {
+void SensorCore::open_join_window_(uint64_t now) {
   switch (this->state_) {
     case PairingState::UNPAIRED:
-      // 04 section 4.4 step 2: a fresh key pair for every JOIN. loop() computes the
+      // 04 section 4.4 step 2: a fresh key pair for every window. loop() computes the
       // public key, and the JOIN goes out once it and the JOIN's tag are ready.
       this->wipe_ephemeral_();
       this->random_.fill(this->ephemeral_private_, 32);
       this->ephemeral_pending_ = true;
       this->state_ = PairingState::JOINING;
       this->want_join_ = true;
+      this->join_window_end_us_ = now + JOIN_WINDOW_US;
       this->emit_(SensorEvent::PAIRING_STARTED);
+      break;
+    case PairingState::JOINING:
+      // 04 section 4.5: once KEY_EXCHANGE is accepted, pairing ends on its own.
+      if (this->exchange_pending_)
+        break;
+      // The same JOIN, never a new key pair: restart the 10 minutes and, past the
+      // 4 s gap, retransmit at once (02 section 8.3).
+      this->join_window_end_us_ = now + JOIN_WINDOW_US;
+      if (this->phase_ == Phase::WAIT_RETRY && this->cur_.purpose == Purpose::JOIN &&
+          now - this->cur_.last_done_us >= PRESS_RETRANSMIT_GAP_US)
+        this->retry_at_us_ = now;
+      this->emit_(SensorEvent::PAIRING_STARTED);
+      break;
+    default:
+      break;
+  }
+}
+
+bool SensorCore::join_window_open() const {
+  return this->state_ == PairingState::JOINING && this->clock_.now_us() < this->join_window_end_us_;
+}
+
+void SensorCore::short_press() {
+  switch (this->state_) {
+    case PairingState::UNPAIRED:
+    case PairingState::JOINING:
+      this->open_join_window_(this->clock_.now_us());
       break;
     case PairingState::PAIRED:
       // 04 section 4.5: a range test that disturbs nothing.
+      this->press_pending_ = true;
       this->report(true);
       break;
     default:
-      // 04 section 4.5: pairing is under way and ends on its own.
+      // 04 section 4.5: SESSION; pairing is under way and ends on its own.
       break;
   }
 }
@@ -976,6 +1051,8 @@ void SensorCore::factory_reset() {
   this->erase_blob_(Blob::SETTINGS, 2);
   this->heartbeat_minutes_ = this->config_.heartbeat_minutes;
   this->emit_(SensorEvent::FACTORY_RESET);
+  // 04 section 4.5: a join window opens when the reset completes.
+  this->open_join_window_(this->clock_.now_us());
 }
 
 bool SensorCore::immediate_work_() const {
@@ -1073,9 +1150,15 @@ void SensorCore::loop() {
         // 08 section 5: newer state replaces pending retries, as a new confirmed frame.
         // Abandoned is not undelivered: that needs the last retry to go unanswered.
         this->want_state_confirmed_ = true;
+        this->press_pending_ = this->press_pending_ || this->cur_.from_press;
         this->phase_ = Phase::IDLE;
         this->start_next_(now);
       } else if (now >= this->retry_at_us_) {
+        // 04 section 4.5: a JOIN retry due after the window's end is not sent.
+        if (this->cur_.purpose == Purpose::JOIN && now >= this->join_window_end_us_) {
+          this->finish_undelivered_(now);
+          break;
+        }
         if (!this->budget_allows_(this->radio_.airtime_us(this->cur_.len), now)) {
           this->retry_at_us_ = now + 1000000;
           break;
@@ -1092,6 +1175,12 @@ void SensorCore::start_next_(uint64_t now) {
     return;
   switch (this->state_) {
     case PairingState::JOINING:
+      if (this->want_join_ && now >= this->join_window_end_us_) {
+        // 04 section 4.5: a JOIN still waiting (for airtime) when its window ends is not sent.
+        this->want_join_ = false;
+        this->join_failed_();
+        return;
+      }
       if (this->want_join_ && this->build_(Purpose::JOIN, true, now))
         this->want_join_ = false;
       return;
@@ -1113,6 +1202,8 @@ void SensorCore::start_next_(uint64_t now) {
     bool confirmed = this->want_state_confirmed_ || (this->event_count_ && this->events_confirmed_);
     if (this->build_(Purpose::STATE, confirmed, now)) {
       this->want_state_ = this->want_state_confirmed_ = false;
+      this->cur_.from_press = this->press_pending_;
+      this->press_pending_ = false;
     }
     return;
   }
@@ -1258,7 +1349,10 @@ bool SensorCore::build_(Purpose purpose, bool confirmed, uint64_t now) {
     pt_len = 1 + w.size();
   }
 
-  if (!this->budget_allows_(this->radio_.airtime_us(FRAME_HEADER + pt_len + FRAME_MIC), now))
+  // A JOIN carries hint_len and the hint too (02 section 11.1).
+  const size_t hint_len = purpose == Purpose::JOIN ? this->config_.join_hint_len : 0;
+  const size_t hint_bytes = purpose == Purpose::JOIN ? 1 + hint_len : 0;
+  if (!this->budget_allows_(this->radio_.airtime_us(FRAME_HEADER + hint_bytes + pt_len + FRAME_MIC), now))
     return undo();
   uint32_t fcnt;
   if (!this->alloc_fcnt_(fcnt))
@@ -1285,7 +1379,7 @@ bool SensorCore::build_(Purpose purpose, bool confirmed, uint64_t now) {
   this->tag_for_(root, bootstrap, n, tag);
   this->wanted_tag_ = KeyTarget{};
   size_t len = 0;
-  seal_frame(*keys, type, tag, fcnt, pt, pt_len, u.frame, len);
+  seal_frame(*keys, type, tag, fcnt, pt, pt_len, u.frame, len, this->config_.join_hint, hint_len);
   u.len = uint8_t(len);
   if (purpose != Purpose::JOIN && (pt[0] & UF_DL_ACK))
     this->dl_ack_ = false;
@@ -1366,6 +1460,12 @@ void SensorCore::window_closed_(uint64_t now) {
     this->phase_ = Phase::WAIT_RETRY;
     return;
   }
+  if (u.purpose == Purpose::JOIN && now < this->join_window_end_us_) {
+    // 04 section 4.5: after the schedule, every 30 s plus 0-10 s until the window ends.
+    this->retry_at_us_ = now + WINDOW_RETRY_BASE_US + this->jitter_(WINDOW_RETRY_JITTER_US);
+    this->phase_ = Phase::WAIT_RETRY;
+    return;
+  }
   this->finish_undelivered_(now);
 }
 
@@ -1381,18 +1481,26 @@ void SensorCore::finish_answered_(uint64_t now) {
   if (this->cur_.has_firmware)
     this->firmware_sent_ = true;
   if (this->cur_.confirmed && (this->cur_.purpose == Purpose::STATE || this->cur_.purpose == Purpose::HEARTBEAT ||
-                               this->cur_.purpose == Purpose::FOLLOW_UP))
+                               this->cur_.purpose == Purpose::FOLLOW_UP)) {
     this->emit_(SensorEvent::UPLINK_ANSWERED);
+    if (this->cur_.from_press)
+      this->emit_(SensorEvent::BUTTON_ANSWERED);
+  }
+}
+
+void SensorCore::join_failed_() {
+  // 04 sections 4.4 and 4.5: the window ended unanswered; discard the key pair and
+  // wait for the button again.
+  this->wipe_ephemeral_();
+  this->state_ = PairingState::UNPAIRED;
+  this->emit_(SensorEvent::PAIRING_FAILED);
 }
 
 void SensorCore::finish_undelivered_(uint64_t now) {
   this->phase_ = Phase::IDLE;
   switch (this->cur_.purpose) {
     case Purpose::JOIN:
-      // 04 section 4.4: discard the key pair and wait for the button again.
-      this->wipe_ephemeral_();
-      this->state_ = PairingState::UNPAIRED;
-      this->emit_(SensorEvent::PAIRING_FAILED);
+      this->join_failed_();
       return;
     case Purpose::SESSION_FIRST:
       // 04 section 4.3: pairing fails, keeping the root floor.
@@ -1405,6 +1513,8 @@ void SensorCore::finish_undelivered_(uint64_t now) {
   if (this->undelivered_ < 255)
     this->undelivered_++;
   this->emit_(SensorEvent::UPLINK_UNDELIVERED);
+  if (this->cur_.from_press)
+    this->emit_(SensorEvent::BUTTON_UNANSWERED);
   if (this->undelivered_ >= SYNC_AFTER_UNDELIVERED) {
     // 08 section 6: confirmed heartbeats 1, 5, 15 and 60 minutes after the last failure, then every h.
     size_t i = this->undelivered_ - SYNC_AFTER_UNDELIVERED;

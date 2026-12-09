@@ -1,6 +1,6 @@
 # ConnectSensors - Design
 
-Status: draft v0.1 (November 2026)
+Status: draft v0.1 (December 2026)
 
 ConnectSensors is an open, freely distributed sensor network for Home Assistant.
 Battery sensors talk LoRa. Any ESPHome node with a LoRa radio forwards every
@@ -220,9 +220,11 @@ Pairing is in [spec/04-pairing.md](../spec/04-pairing.md) and readings in
   and its state entities become unavailable. Silence is never shown as "closed"
   or "dry". Devices heard by only one proxy are flagged.
 - **Home Assistant:** config flow for the network, proxies (with a generated key
-  and YAML snippet) and devices (pairing code); profile-driven entities; proxies
+  and YAML snippet) and devices (a nearby device shown by its `JOIN` hint, then its
+  pairing code); profile-driven entities; proxies
   merge with their ESPHome devices; actions, events and repair issues.
-- **Sensors:** debounced state changes, heartbeats with full state and jitter, a
+- **Sensors:** a 10-minute join window at power-on, after a reset or on a press;
+  debounced state changes, heartbeats with full state and jitter, a
   confirmed uplink at least daily, up to three retries, automatic `SYNC` after
   repeated failures, never giving up. A contact sensor uses about 80 mAh a year.
 
@@ -325,11 +327,13 @@ ESP32 and nRF52 run identical code. The ESPHome glue runs on ESP32 first; on
 ESP32 a deep-sleep wake keeps the core's state in RTC memory and is not a boot
 (08 section 9).
 
-ESPHome on nRF52 is feasible: on ESPHome `dev`, a probe for the Seeed XIAO
-nRF52840 with SPI, `sx126x` on the US915 profile, `deep_sleep` and a GPIO binary
-sensor compiles, using 16% of flash (131 KB of 812 KB) and 11% of RAM (28.5 KB of
-256 KB). Running `sx126x` on nRF52, sleep current, waking on a GPIO edge, and
-flash wear from counter reservation are still to be checked on hardware.
+On nRF52 the same component runs on ESPHome `dev` (2026.12 and later), first on
+the Heltec RadioCore RC52 (nRF52840 + SX1262, `examples/sensor-heltec-rc52.yaml`).
+There a timed `deep_sleep` idles with RAM kept and returns, so a sleep is not a boot
+and needs no stored state; a GPIO interrupt ends it early. On the RC52 it pairs over
+LoRa alone, wakes on its button and gives the feedback of spec 08 section 11 on its
+LED. Sleep current, battery life and flash wear from counter reservation are still
+to be measured (#38).
 
 ---
 
@@ -358,7 +362,9 @@ flash wear from counter reservation are still to be checked on hardware.
    (proof of work, slow admission, or both).
 4. Ed25519 key generation time on nRF52, which sensors need once per epoch
    (spec 02 section 6). On ESP32 it is about 18 ms, run in slices of at most
-   about 4 ms per loop pass (#95, #117); nRF52 remains to be measured (#38).
+   about 4 ms per loop pass (#95, #117). On an nRF52840 (the RC52) the key pair
+   takes about 52 ms, a tag 54 ms and the key exchange 135 ms, in slices of at
+   most 4.5 ms (#38).
 5. Whether to hide `fcnt` per epoch to reduce traffic analysis.
 6. Battery life of ESPHome sensors on nRF52 against the budget in spec 08,
    measured on hardware.

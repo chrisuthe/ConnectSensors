@@ -26,6 +26,7 @@ constexpr size_t FRAME_MIN = 23;
 constexpr size_t FRAME_MAX = 86;
 constexpr size_t PAYLOAD_MAX = 64;
 constexpr size_t READINGS_MAX = PAYLOAD_MAX - 1;  // after uflags
+constexpr size_t JOIN_HINT_MAX = 30;              // a JOIN's readable hint (02 section 11.1)
 
 enum FrameType : uint8_t {
   T_DATA = 0x1,
@@ -83,11 +84,17 @@ struct FrameHeader {
   uint32_t fcnt;
 };
 
-// Builds a whole frame into out (FRAME_HEADER + len + FRAME_MIC bytes). The
-// direction byte of the nonce follows the type. False if len is out of range.
+// Builds a whole frame into out (FRAME_HEADER + len + FRAME_MIC bytes; a JOIN adds
+// hint_len and the hint, 02 section 11.1). The direction byte of the nonce follows the
+// type. False if len is out of range, or for a hint on another type or over JOIN_HINT_MAX.
 bool seal_frame(const KeySet &keys, uint8_t type, const uint8_t tag[TAG_LEN], uint32_t fcnt,
-                const uint8_t *plaintext, size_t len, uint8_t *out, size_t &out_len);
-// Structural checks (02 section 3), then the MIC. Writes the plaintext.
+                const uint8_t *plaintext, size_t len, uint8_t *out, size_t &out_len, const uint8_t *hint = nullptr,
+                size_t hint_len = 0);
+// A JOIN's hint (02 section 11.1): the profile, or the profile, a space and the label,
+// cut to JOIN_HINT_MAX bytes; each byte outside 0x20-0x7E becomes '?'. A profile
+// over JOIN_HINT_MAX bytes gives no hint. Returns the hint's length.
+size_t make_join_hint(const char *profile, const char *label, uint8_t out[JOIN_HINT_MAX]);
+// Structural checks (02 sections 3 and 11.1), then the MIC. Writes the plaintext.
 enum class OpenResult : uint8_t { OK, BAD_FRAME, BAD_MIC };
 OpenResult open_frame(const KeySet &keys, const uint8_t *frame, size_t len, FrameHeader &hdr, uint8_t *plaintext,
                       size_t &pt_len);
@@ -271,6 +278,10 @@ enum class SensorEvent : uint8_t {
   FACTORY_RESET,
   STORAGE_FAILED,      // a required write failed; the core stops transmitting what depends on it
   COUNTER_EXHAUSTED,   // 02 section 8.1
+  // After UPLINK_ANSWERED or UPLINK_UNDELIVERED, for the uplink a button press
+  // while paired sent (04 section 4.5, 08 section 11).
+  BUTTON_ANSWERED,
+  BUTTON_UNANSWERED,
 };
 
 struct SensorConfig {
@@ -278,6 +289,9 @@ struct SensorConfig {
   uint8_t k_root[16]{};
   // From the device profile; SET_HEARTBEAT overrides it (08 section 4.2).
   uint16_t heartbeat_minutes{60};
+  // Sent in the clear in every JOIN (02 section 11.1); make_join_hint builds it.
+  uint8_t join_hint[JOIN_HINT_MAX]{};
+  uint8_t join_hint_len{0};
   bool has_firmware_version{false};
   uint8_t firmware_version[3]{};
   // 1% of an hour (01 section 5).
@@ -285,6 +299,8 @@ struct SensorConfig {
   // A paired sensor sends a confirmed heartbeat if none was answered for this long
   // (08 section 4.2); values above 24 hours are treated as 24 (08 section 3.3).
   uint32_t confirm_interval_s{4 * 3600};
+  // 04 section 4.5: an unpaired sensor SHOULD open a join window at boot.
+  bool join_window_at_boot{true};
 };
 
 // Receive windows and retries (01 section 4, 08 section 5).
@@ -301,6 +317,13 @@ constexpr uint64_t TX_REFUSED_MAX_US = 2000000;
 constexpr uint8_t MAX_RETRIES = 3;
 constexpr uint64_t RETRY_BASE_US[MAX_RETRIES] = {4000000, 12000000, 30000000};
 constexpr uint64_t RETRY_JITTER_US[MAX_RETRIES] = {2000000, 4000000, 10000000};
+// The join window (04 section 4.5): JOIN retransmissions after the 08 section 5
+// schedule, until 10 minutes after the window opened or a press last restarted it.
+constexpr uint64_t JOIN_WINDOW_US = 600000000;
+constexpr uint64_t WINDOW_RETRY_BASE_US = 30000000;
+constexpr uint64_t WINDOW_RETRY_JITTER_US = 10000000;
+// A press retransmits the JOIN only this long after the last transmission ended (02 section 8.3).
+constexpr uint64_t PRESS_RETRANSMIT_GAP_US = 4000000;
 constexpr uint8_t SYNC_AFTER_UNDELIVERED = 3;
 constexpr uint64_t LOST_CONTACT_BACKOFF_US[4] = {60000000ULL, 300000000ULL, 900000000ULL, 3600000000ULL};
 constexpr uint8_t MAX_PENDING_HEARTBEATS = 4;
@@ -362,7 +385,9 @@ class SensorCore {
 
   // Loads stored state and reserves a counter block (08 section 9). Call once after
   // a power-on or reset, after setting the initial state readings.
-  void begin();
+  // boot is false after a wake whose warm state could not be resumed: everything a
+  // boot does but the join window, which a wake never opens (04 section 4.5).
+  void begin(bool boot = true);
   // Deep sleep. suspend() snapshots an idle core and is false while hold() is true.
   // After the wake, resume() takes the place of begin(); it is false, and the caller
   // must call begin() instead, if the snapshot is invalid, does not match storage,
@@ -401,6 +426,8 @@ class SensorCore {
   uint64_t next_wake_us(bool precompute = true) const;
 
   PairingState state() const { return this->state_; }
+  // JOINING, before the join window's end (04 section 4.5).
+  bool join_window_open() const;
   // A KEY_EXCHANGE was accepted and loop() is still computing its shared secret; the
   // state is JOINING until k_session exists (04 section 4.4 step 4).
   bool exchanging() const { return this->exchange_pending_; }
@@ -458,6 +485,7 @@ class SensorCore {
     bool confirmed{false};
     bool has_event{false};
     bool has_firmware{false};
+    bool from_press{false};  // sent for a button press while paired (04 section 4.5)
     uint32_t fcnt{0};
     uint8_t attempts{0};  // transmissions so far
     uint64_t refused_since_us{0};  // first refusal of the current attempt, 0 if none
@@ -509,6 +537,8 @@ class SensorCore {
   void window_closed_(uint64_t now);
   void finish_answered_(uint64_t now);
   void finish_undelivered_(uint64_t now);
+  void open_join_window_(uint64_t now);
+  void join_failed_();
   void finish_unconfirmed_();
   void schedule_heartbeat_(uint64_t now);
   uint64_t cap_heartbeat_(uint64_t at) const;
@@ -562,6 +592,8 @@ class SensorCore {
 
   // Work waiting to be sent.
   bool want_join_{false};
+  uint64_t join_window_end_us_{0};
+  bool press_pending_{false};  // a press while paired; the next state uplink carries it
   bool want_session_first_{false};
   bool want_state_{false};
   bool want_state_confirmed_{false};

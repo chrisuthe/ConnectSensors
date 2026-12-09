@@ -5,8 +5,10 @@
 // preferences, the clock and deep sleep. Everything platform-specific is in the
 // "platform" section of cs_sensor.cpp.
 
+#include "esphome/core/automation.h"
 #include "esphome/core/component.h"
 #include "esphome/core/defines.h"
+#include "esphome/core/helpers.h"
 #include "esphome/core/preferences.h"
 
 #include "esphome/components/binary_sensor/binary_sensor.h"
@@ -36,19 +38,38 @@ static constexpr const char *CS_SENSOR_VERSION = "0.1.0";
 
 class CSSensor;
 
-// 64-bit monotonic microseconds that carry on through a deep sleep, and Unix time
-// from the RTC.
+// What YAML automations can act on: the user feedback of 08 section 11, and sleep.
+enum class GlueEvent : uint8_t {
+  PAIRING_STARTED,
+  PAIRED,
+  PAIRING_FAILED,
+  FACTORY_RESET,
+  BUTTON_ANSWERED,
+  BUTTON_UNANSWERED,
+  SLEEP,  // the radio is asleep; the chip sleeps next
+  WAKE,   // back from a sleep that kept RAM (nRF52)
+};
+
+// 64-bit monotonic microseconds that carry on through a deep sleep, and Unix time:
+// from the RTC on ESP32, and counted from the last time set elsewhere.
 class PlatformClock : public Clock {
  public:
   uint64_t now_us() override;
   bool unix_time(uint32_t &out) override;
   void set_unix_time(uint32_t t) override;
+#ifdef USE_ESP32
   // Microseconds on the RTC, which keeps counting through deep sleep.
   static int64_t rtc_us();
+#endif
   void set_offset(uint64_t offset_us) { this->offset_us_ = offset_us; }
 
  protected:
   uint64_t offset_us_{0};
+#ifndef USE_ESP32
+  uint64_t unix_at_us_{0};
+  uint32_t unix_{0};
+  bool unix_set_{false};
+#endif
 };
 
 class PlatformRadio : public Radio {
@@ -157,6 +178,7 @@ class CSSensor : public Component
 #endif
   void set_pairing_window(uint32_t ms) { this->pairing_window_ms_ = ms; }
   void set_max_sleep(uint32_t ms) { this->max_sleep_ms_ = ms; }
+  template<typename F> void add_event_callback(F &&cb) { this->event_callbacks_.add(std::forward<F>(cb)); }
 
   void set_uplink_counter_sensor(sensor::Sensor *s) { this->uplink_counter_sensor_ = s; }
   void set_undelivered_sensor(sensor::Sensor *s) { this->undelivered_sensor_ = s; }
@@ -191,7 +213,8 @@ class CSSensor : public Component
   void schedule_wake_(uint64_t wake_us);
   uint64_t glue_wake_us_() const;
   bool readings_ready_() const;
-  void maybe_sleep_(uint64_t now);
+  // True if it slept and came back, which only a sleep that keeps RAM does.
+  bool maybe_sleep_(uint64_t now);
   bool restore_warm_();
   void save_warm_();
 
@@ -231,6 +254,7 @@ class CSSensor : public Component
   bool radio_up_{false};
   bool running_{false};
   bool warm_{false};
+  bool woke_{false};  // this start was a deep-sleep wake (ESP32)
   float last_rssi_{NAN};
   float last_snr_{NAN};
   bool signal_fresh_{false};
@@ -243,6 +267,7 @@ class CSSensor : public Component
   uint32_t pairing_window_ms_{60000};
   uint32_t max_sleep_ms_{0};
   uint64_t awake_until_us_{0};
+  CallbackManager<void(GlueEvent)> event_callbacks_;
 
   // Diagnostics
   sensor::Sensor *uplink_counter_sensor_{nullptr};
@@ -255,6 +280,16 @@ class CSSensor : public Component
   int last_state_published_{-1};
   int64_t last_counter_published_{-1};
   int last_undelivered_published_{-1};
+};
+
+class EventTrigger : public Trigger<> {
+ public:
+  EventTrigger(CSSensor *parent, GlueEvent which) {
+    parent->add_event_callback([this, which](GlueEvent e) {
+      if (e == which)
+        this->trigger();
+    });
+  }
 };
 
 }  // namespace esphome::cs_sensor

@@ -30,7 +30,8 @@ Offset  Size  Field
 ```
 
 Bytes 0-13 are the header. The header is authenticated (it is the CCM associated
-data) but not encrypted.
+data) but not encrypted. A `JOIN` has two more fields in the clear after the header, `hint_len`
+and `hint`, authenticated with it (section 11.1).
 
 ## 3. Field rules
 
@@ -186,6 +187,7 @@ the frame for the first device whose MIC verifies.
 nonce = dev_eui | uint32(fcnt) | dir        (13 bytes)
 dir   = 0x00 for uplink types, 0x01 for downlink types
 aad   = frame[0:14]                         (the whole header)
+aad   = frame[0:15+H]                       (JOIN: the header, hint_len and the hint, section 11.1)
 ciphertext | mic = AES-128-CCM-Encrypt(k_enc, nonce, plaintext, aad), tag length 8
 ```
 
@@ -376,13 +378,37 @@ does not trust its clock.
 
 ### 11.1 `JOIN`
 
-Sent by a sensor that has no session, normally when the user presses its button
-during pairing. It is encrypted under the root key set, with the root key set's
-bootstrap tag. Its payload is:
+Sent by a sensor that has no session, during a join window (04 section 4.5). It
+is encrypted under the root key set, with the root key set's bootstrap tag. Unlike
+every other type, it carries a readable hint in the clear between the header and
+the ciphertext:
 
 ```
-uflags (1, TIME_UNSURE set) | sensor_pub (32)
+Offset  Size  Field
+0       14    header     (section 2)
+14      1     hint_len   H, 0 <= H <= 30
+15      H     hint
+15+H    33    ciphertext of: uflags (1, TIME_UNSURE set) | sensor_pub (32)
+48+H    8     mic
 ```
+
+A `JOIN` is therefore 56 + H bytes, at most 86. Its associated data is
+`frame[0:15+H]` (section 7), so the hint is authenticated but not encrypted.
+
+The hint lets a server show what it heard before it has the pairing code:
+
+- It is the sensor's profile id (03 section 9.1), or the profile id, one space
+  (0x20) and a label, for example the device's name. A profile id never contains
+  a space.
+- The sensor cuts the label so that the hint fits in 30 bytes, and sends each
+  label byte outside 0x20-0x7E as `?` (0x3F).
+- A sensor whose profile id is longer than 30 bytes sends `H = 0`: a profile cut
+  short could name another profile.
+
+Receivers MUST discard a `JOIN` whose `hint_len` is over 30, whose length is less
+than 24 + H, or whose hint has a byte outside 0x20-0x7E. Until a root key set
+verifies the MIC, the hint is unverified display text: anyone can send a `JOIN`
+with any hint. Proxies do not look at it (section 12).
 
 The server answers with a `DOWNLINK` under the root key set, with the `JOIN`'s
 tag, containing `KEY_EXCHANGE`. Nothing else may be sent under the root key set.
@@ -464,6 +490,7 @@ types work without proxy updates.
 | Linking via counter values | Not addressed in v1. `fcnt` is in the clear and increases steadily, so an observer can link a device's frames across epochs by counter continuity. Federation widens who can observe it (09 section 13.2). A future version may mask it. |
 | Key compromise | Per device. A leaked pairing code lets an attacker who is present during a future pairing interfere with it, but does not reveal any past or future session that it did not take part in (5.3). |
 | Second-hand devices | A change of owner requires a factory reset (04 section 6.3), which also erases the previous owner's keys. A previous owner who kept the pairing code cannot read traffic after the device is paired again. They can attempt an active attack during that pairing, from within radio range, since `JOIN` is never federated (11.4). Owners who need protection from that SHOULD re-flash `k_root` on second-hand or untrusted devices. |
+| Learning what is pairing nearby | For the length of a join window (up to 10 minutes, 04 section 4.5), a `JOIN`'s hint (11.1) tells anyone in range the device's profile and label. `dev_eui` stays hidden. The label is the owner's choice. |
 | Proxy dropping frames | Out of scope for the frame format; handled by path diversity and supervision (07) |
 
 The 64-bit MIC gives a forgery probability of 2^-64 per attempt, which is far
@@ -504,7 +531,10 @@ shortened pairing (`JOIN`, `KEY_EXCHANGE`, the first session uplink and its
 answer, 04 section 4.4), a `NOP` followed by `DATA_CONFIRMED` with `DL_ACK`, a
 plain acknowledgement, a `HEARTBEAT`, and a `SYNC` after a reboot.
 `KEY_EXCHANGE` is root downlink 1; the answer that carries `NOP` and the plain
-acknowledgement are session downlinks 1 and 2 (8.4).
+acknowledgement are session downlinks 1 and 2 (8.4). The `JOIN` carries the hint
+`CS.CONTACT-1 Front door` (section 11.1). `join_hints` has four more `JOIN`s under
+the root keys at `fcnt` 1, one per hint rule: a profile over 30 bytes (no hint), a
+profile alone, a profile and a label, and a label with bytes outside 0x20-0x7E.
 
 Its `invalid` frames, all under the session keys, must be discarded: a flipped MIC
 bit and an uplink sealed with the downlink direction byte (section 7), lengths 22

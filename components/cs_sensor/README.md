@@ -1,8 +1,9 @@
 # `cs_sensor`: ConnectSensors sensor firmware
 
 The sensor side of the ConnectSensors protocol as an ESPHome external component:
-a ConnectSensors sensor is a YAML file. It runs on ESP32 with an SX126x or SX127x
-radio, mains powered or on ESP32 `deep_sleep`. nRF52 is next (#38).
+a ConnectSensors sensor is a YAML file. It runs on ESP32 and on nRF52 with an
+SX126x or SX127x radio, mains powered or on `deep_sleep`. The nRF52 notes are in
+"nRF52" below.
 
 Specification: [02 Frame format](../../spec/02-frame-v1.md),
 [03 Payload](../../spec/03-payload-v1.md), [04 Pairing](../../spec/04-pairing.md)
@@ -25,9 +26,29 @@ switch on GPIO6 and PRG as the pairing button.
 3. Give the code to the server. For the development server:
    `python3 devtools/cs_testserver.py --key <proxy key> --device CS:1:... --state pairings.json`,
    with a [proxy](../cs_proxy/README.md) running.
-4. Flash the sensor and press the pairing button near the proxy. The server logs
-   `JOIN`, `KEY_EXCHANGE`, the first session uplink and `PAIRED`, then every
-   uplink decrypted.
+4. Flash the sensor near the proxy. Unpaired, it opens a join window at power-on
+   (below); press the pairing button to open another. The server logs `JOIN`,
+   `KEY_EXCHANGE`, the first session uplink and `PAIRED`, then every uplink
+   decrypted.
+
+### Join window and hint
+
+An unpaired sensor sends `JOIN` only in a join window (04 section 4.5). One opens
+at power-on, when a factory reset completes, and on a short press. For 10 minutes
+the sensor repeats the same `JOIN`: on the 4, 12 and 30 s retry schedule, then
+every 30 to 40 s, until it is answered. A press while the `JOIN` is unanswered
+restarts the 10 minutes and, if the last transmission ended 4 s or more before,
+repeats the `JOIN` at once; it never makes a new key pair. A wake from deep sleep
+is not a power-on and opens no window. So the code can be entered before or after
+the sensor is powered, and a sensor left unpaired stops transmitting after 10
+minutes.
+
+Each `JOIN` carries a hint in the clear (02 section 11.1): the profile id, a space
+and the device's name (`friendly_name`, else `name`), cut to 30 bytes, with each
+byte outside printable ASCII sent as `?`. Home Assistant shows it before it has the
+code, so the user can tell which device to add. Anyone in range can read it during
+a join window too: choose a name you are happy to broadcast. The `dev_eui` stays
+hidden. The hint is unverified until the code's key checks the frame.
 
 ### Configuration
 
@@ -45,7 +66,7 @@ cs_sensor:
   charging: on_usb             # optional binary sensor, on while the battery charges
   pairing_button: pair_btn     # binary sensor: short press pairs, 10 s hold resets
   deep_sleep_id: sleeper       # optional; see "Deep sleep"
-  pairing_window: 60s          # deep sleep: awake this long after a reset or a button wake
+  pairing_window: 60s          # deep sleep: awake this long after a reset or a button wake (not the join window)
   max_sleep: 15min             # deep sleep: optional cap, so polled sensors get read
   readings:
     - channel: 0
@@ -100,7 +121,9 @@ With `deep_sleep_id`, `cs_sensor` decides when to sleep and for how long, so the
 `deep_sleep` component must have no `run_duration` or `sleep_duration`. It stays
 awake while the core holds (transmitting, RX1 and RX2, retries, work to send),
 while the pairing button is down, and for `pairing_window` after a reset or a
-wake by an `esp32_ext1_wakeup` pin (the pairing button). Otherwise it sleeps
+wake by an `esp32_ext1_wakeup` pin (the pairing button). A join window needs no
+`pairing_window`: the core holds through the `JOIN`'s repeats for its 10 minutes,
+so the sensor stays awake on its own. Otherwise it sleeps
 until the core's next timer (the heartbeat), a reading's `min_interval`, or
 `max_sleep`, whichever comes first. Wake it on the reading inputs with
 `deep_sleep`'s `wakeup_pin` (`wakeup_pin_mode: INVERT_WAKEUP` for a contact, so
@@ -139,6 +162,81 @@ the counter jumps. A paired sensor then sends one confirmed uplink with
 
 Its answer sets the clock, and `TIME_UNSURE` clears from the next uplink.
 
+### Triggers
+
+Each is an ordinary ESPHome automation under `cs_sensor:`. The first six are the
+user feedback of 08 section 11; after each, the sensor stays awake 4 s so an LED
+pattern or a beep plays out before it sleeps.
+
+| Trigger | When |
+|---|---|
+| `on_pairing_started` | A join window opened (power-on, factory reset or a short press while unpaired), or a press restarted it |
+| `on_paired` | The key exchange finished |
+| `on_pairing_failed` | The join window ended with `JOIN` unanswered, or the first session uplink got no answer |
+| `on_factory_reset` | The button was held 10 s |
+| `on_button_answered` | The uplink a press while paired sent was answered |
+| `on_button_unanswered` | That uplink was not answered after its retries (about a minute) |
+| `on_sleep` | The radio is asleep and the chip sleeps next |
+| `on_wake` | Back from a sleep that kept RAM (nRF52 only) |
+
+```yaml
+cs_sensor:
+  # ...
+  on_paired:
+    - script.stop: led_pairing
+    - script.execute: led_paired   # three quick blinks
+  on_sleep:
+    - output.turn_off: led
+```
+
+On ESP32 `on_sleep` is the last thing before a reboot, so only actions that finish
+at once (an `output.turn_off`) take effect there; a `delay` never ends. The feedback
+of a press belongs to the uplink that press sent, not to one already in flight.
+`examples/sensor-heltec-rc52.yaml` has the full set of LED patterns.
+
+**Pairing it again.** Remove the device in Home Assistant first, then press the
+button: its next uplink brings `LEAVE`, and it returns to unpaired by itself. A
+factory reset before the removal leaves the server holding a session the sensor no
+longer has. The reset opens a join window, and the server shows that `JOIN` as a
+known device asking to pair again; it pairs once the user confirms (07 section
+11.1).
+
+### nRF52
+
+`examples/sensor-heltec-rc52.yaml` is the nRF52 example (Heltec RadioCore RC52-62,
+nRF52840 + SX1262). The component is the same; these parts differ from ESP32:
+
+- **Sleep keeps RAM.** ESPHome's timed `deep_sleep` on nRF52 idles the chip and
+  returns when the time is up; nothing reboots. So there is no snapshot and no
+  `resume()`: the core, its timers and the readings carry on after the sleep, and
+  the log says `Woke from deep sleep after N s, by the timer` or `by a pin`. Only a
+  reset is a boot (`Started`).
+- **Pins wake it through their interrupts.** `deep_sleep` has no `wakeup_pin` on
+  nRF52. A `gpio` binary sensor's interrupt ends the sleep, so every reading input
+  and the pairing button wake it without further configuration. A debounce filter
+  only delivers the edge once the loop runs again, so the component stays awake
+  for one second after every sleep; keep `delayed_on_off` well under that.
+- **A sleep can end up to a second early.** ESPHome sleeps in one-second steps and
+  loses a step when something else wakes the main thread. The component just
+  plans again.
+- **The clock.** The monotonic clock is Zephyr's uptime, which runs through sleep.
+  No clock survives a reset, so Unix time is the time the server last set plus the
+  uptime since, and every boot sends `SYNC` with `TIME_UNSURE`.
+- **Storage.** ESPHome preferences are Zephyr settings on NVS, eight 4 KB pages
+  on an nRF52840. `save()` commits before it returns, as on ESP32. A factory reset
+  overwrites the blobs with zeros, which load as absent.
+- **Randomness.** `random_bytes()` is `sys_rand_get()` on the nRF52's hardware RNG
+  (`CONFIG_ENTROPY_DEVICE_RANDOM_GENERATOR`), and needs no seed.
+- **Flashing while it sleeps.** ESPHome handles the 1200 bps touch that enters the
+  bootloader on its main loop, which a sleep blocks. Wake the sensor first (the
+  pairing button, or RESET), then upload. An unpaired sensor sleeps for a day.
+- **A warning at every wake.** ESPHome logs that `cs_sensor` "took a long time for
+  an operation", because the sleep runs inside the component's loop. It is
+  harmless.
+- **Key work.** On the RC52 the JOIN key pair takes 50 to 53 ms in 12 or 13 slices,
+  the Ed25519 tag 54 ms in 13 and the key exchange's shared secret 135 ms in 32;
+  the longest slice is 4.5 ms. The debug log gives each job's time and slices.
+
 **Battery readings without a battery.** `battery_voltage` reports whatever the
 board's divider sees. With no cell fitted, a Heltec V3 on USB reads close to 0 V,
 which means "no battery", not a flat one. The example drives ADC_Ctrl (GPIO37) low
@@ -167,8 +265,8 @@ seed is ratcheted forward. `rand()` is never used.
 The noise source takes over the ADC and powers it down afterwards, and ESP-IDF
 requires it to be done before the ADC driver is set up. So `cs_sensor` sets up
 just before ADC sensors (setup priority `DATA + 1`), and its `loop()` uses the
-radio only once the radio has set up. On nRF52, `random_bytes()` is a hardware
-TRNG and needs no seed.
+radio only once the radio has set up. On nRF52, `random_bytes()` is the hardware
+RNG and needs no seed (see "nRF52").
 
 ## Protocol core
 
@@ -225,14 +323,15 @@ Tests: [`tests/sensor_core`](../../tests/sensor_core), run with
   `PAIRED` with every exit 04 section 4.3 defines (an unanswered first session
   uplink, a restart, a session downlink that makes it `PAIRED`), the `JOIN`,
   `KEY_EXCHANGE` and first-session-uplink exchange, the pairing button (04
-  section 4.5), `LEAVE`, and the factory reset.
+  section 4.5) and the join window, the `JOIN` hint (02 section 11.1), `LEAVE`, and
+  the factory reset.
 - **Pairing code (04 section 3):** builds the `CS:1:...` string, so firmware can
   print its own code.
 
 ## Platform interfaces
 
 The core never calls the platform directly; the ESPHome component supplies
-(on ESP32):
+(on ESP32; "nRF52" above lists what differs there):
 
 | Interface | Provides | ESPHome component |
 |---|---|---|
@@ -336,10 +435,12 @@ Where the spec is silent or ambiguous, the core takes the conservative reading:
 
 ## Not done yet
 
-- nRF52 (#38): its clock, storage and sleep notes. The component is ESP32-only
-  until then.
+- nRF52 sleep and active current, and so battery life (#38): not measured.
+- Flash wear on nRF52 from counter reservation: not measured. The write rate is
+  the one in "Flash wear".
 - Channel activity detection before transmitting (08 section 4.3, a SHOULD).
-- Key generation times on nRF52, not measured yet (#38). All key work is
-  sliced; the debug log gives each job's time, slices and longest slice.
-- User feedback on an LED (08 section 11). The events are logged; there is no
-  automation trigger yet.
+- Whether Zephyr's GPIO interrupts on nRF52 use GPIOTE IN channels or PORT/SENSE
+  while asleep, and what that costs in sleep current (#38).
+- An nRF52 example for the Seeed XIAO nRF52840 + Wio-SX1262 (#38).
+- The radio listener still takes `on_packet(const std::vector<uint8_t> &, ...)`;
+  ESPHome warns that this form goes in 2027.6.0 in favour of `std::span`.

@@ -5,6 +5,7 @@ import hashlib
 import logging
 import re
 
+from esphome import automation
 import esphome.codegen as cg
 from esphome.components import binary_sensor, deep_sleep, sensor, sx126x
 import esphome.config_validation as cv
@@ -19,6 +20,9 @@ from esphome.const import (
     CONF_RUN_DURATION,
     CONF_SENSOR,
     CONF_SLEEP_DURATION,
+    CONF_TRIGGER_ID,
+    PLATFORM_ESP32,
+    PLATFORM_NRF52,
 )
 import esphome.final_validate as fv
 
@@ -47,6 +51,20 @@ _LOGGER = logging.getLogger(__name__)
 
 cs_sensor_ns = cg.esphome_ns.namespace("cs_sensor")
 CSSensor = cs_sensor_ns.class_("CSSensor", cg.Component)
+GlueEvent = cs_sensor_ns.enum("GlueEvent", is_class=True)
+EventTrigger = cs_sensor_ns.class_("EventTrigger", automation.Trigger.template())
+
+# Automations on what a person sees (08 section 11) and on sleep: key -> GlueEvent.
+EVENT_TRIGGERS = {
+    "on_pairing_started": "PAIRING_STARTED",
+    "on_paired": "PAIRED",
+    "on_pairing_failed": "PAIRING_FAILED",
+    "on_factory_reset": "FACTORY_RESET",
+    "on_button_answered": "BUTTON_ANSWERED",
+    "on_button_unanswered": "BUTTON_UNANSWERED",
+    "on_sleep": "SLEEP",
+    "on_wake": "WAKE",
+}
 
 RADIO_KINDS = ("sx126x", "sx127x")
 
@@ -325,12 +343,17 @@ CONFIG_SCHEMA = cv.All(
                 cv.positive_time_period_milliseconds, cv.Range(min=cv.TimePeriod(seconds=10))
             ),
             cv.Optional(CONF_READINGS, default=[]): cv.ensure_list(READING_SCHEMA),
+            **{
+                cv.Optional(key): automation.validate_automation(
+                    {cv.GenerateID(CONF_TRIGGER_ID): cv.declare_id(EventTrigger)}
+                )
+                for key in EVENT_TRIGGERS
+            },
         }
     ).extend(cv.COMPONENT_SCHEMA),
     _identity,
     _fits,
-    # nRF52 (#38) adds its clock and storage notes and lifts this.
-    cv.only_on_esp32,
+    cv.only_on([PLATFORM_ESP32, PLATFORM_NRF52]),
     # Asynchronous radio transmit (start_transmit_async) arrived in 2026.12.
     cv.require_esphome_version(2026, 12, 0),
 )
@@ -484,3 +507,8 @@ async def to_code(config):
         cg.add(var.set_pairing_window(config[CONF_PAIRING_WINDOW].total_milliseconds))
         if CONF_MAX_SLEEP in config:
             cg.add(var.set_max_sleep(config[CONF_MAX_SLEEP].total_milliseconds))
+
+    for key, event in EVENT_TRIGGERS.items():
+        for conf in config.get(key, []):
+            trigger = cg.new_Pvariable(conf[CONF_TRIGGER_ID], var, getattr(GlueEvent, event))
+            await automation.build_automation(trigger, [], conf)

@@ -1,5 +1,6 @@
 // Host unit tests for the cs_sensor core. Build and run with:  make -C tests/sensor_core
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -359,7 +360,14 @@ static void test_frame_vectors() {
     const KeySet &keys = v.root ? root : session;
     Bytes pt = unhex(v.plaintext), frame(FRAME_MAX), tag = unhex(v.tag);
     size_t len = 0;
-    CHECK(seal_frame(keys, uint8_t(v.type), tag.data(), v.fcnt, pt.data(), pt.size(), frame.data(), len));
+    // A JOIN carries a hint in the clear (02 section 11.1): seal it with the vector's.
+    Bytes hint;
+    if (v.type == T_JOIN) {
+      Bytes w = unhex(v.frame);
+      hint.assign(w.begin() + FRAME_HEADER + 1, w.begin() + FRAME_HEADER + 1 + w[FRAME_HEADER]);
+    }
+    CHECK(seal_frame(keys, uint8_t(v.type), tag.data(), v.fcnt, pt.data(), pt.size(), frame.data(), len,
+                     hint.data(), hint.size()));
     frame.resize(len);
     CHECK(hex(frame) == v.frame);
     FrameHeader h;
@@ -373,6 +381,68 @@ static void test_frame_vectors() {
     wire[wire.size() - 1] ^= 0x80;
     CHECK(open_frame(keys, wire.data(), wire.size(), h, back.data(), back_len) == OpenResult::BAD_MIC);
   }
+  // JOIN hints (02 section 11.1): the core builds csframe's hint and seals it into the JOIN.
+  for (const auto &v : JOIN_HINT_VECTORS) {
+    uint8_t h[JOIN_HINT_MAX];
+    size_t n = make_join_hint(v.profile, v.label, h);
+    CHECK(hex(Bytes(h, h + n)) == v.hint);
+    Bytes pt = unhex(v.plaintext), tag = unhex(v.tag), frame(FRAME_MAX);
+    size_t len = 0;
+    CHECK(seal_frame(root, T_JOIN, tag.data(), v.fcnt, pt.data(), pt.size(), frame.data(), len, h, n));
+    frame.resize(len);
+    CHECK(hex(frame) == v.frame);
+    FrameHeader fh;
+    Bytes back(PAYLOAD_MAX);
+    size_t back_len = 0;
+    CHECK(open_frame(root, frame.data(), frame.size(), fh, back.data(), back_len) == OpenResult::OK);
+    back.resize(back_len);
+    CHECK(back == pt && fh.type == T_JOIN);
+  }
+  {
+    uint8_t h[JOIN_HINT_MAX];
+    std::string long_label(40, 'x');
+    CHECK(make_join_hint("ESPHOME", long_label.c_str(), h) == JOIN_HINT_MAX && h[7] == ' ' && h[29] == 'x');
+    CHECK(make_join_hint("ESPHOME", "a\tb\x7f", h) == 12 && std::memcmp(h, "ESPHOME a?b?", 12) == 0);
+    CHECK(make_join_hint(std::string(30, 'A').c_str(), "door", h) == 30 && h[29] == 'A');
+    CHECK(make_join_hint(std::string(31, 'A').c_str(), "door", h) == 0);
+    CHECK(make_join_hint("CS.CONTACT-1", "", h) == 12);
+    // 29 bytes of profile leave no room for a space and a label (csframe.join_hint).
+    CHECK(make_join_hint(std::string(29, 'A').c_str(), "door", h) == 29);
+    // Profile bytes outside 0x20-0x7E become '?' too, one per byte.
+    CHECK(make_join_hint("ES\x01P", "", h) == 4 && std::memcmp(h, "ES?P", 4) == 0);
+    CHECK(make_join_hint("K\303\274", "", h) == 3 && std::memcmp(h, "K??", 3) == 0);
+
+    // A hint only on a JOIN, and at most 30 bytes.
+    Bytes pt(33, 0), frame(FRAME_MAX + 8), tag(TAG_LEN, 0);
+    size_t len = 0;
+    CHECK(!seal_frame(root, T_DATA, tag.data(), 1, pt.data(), 1, frame.data(), len, h, 1));
+    Bytes big_hint(JOIN_HINT_MAX + 1, 'x');
+    CHECK(!seal_frame(root, T_JOIN, tag.data(), 1, pt.data(), 33, frame.data(), len, big_hint.data(),
+                      big_hint.size()));
+
+    // open_frame: a bad hint_len, a frame shorter than the hint claims, or a hint byte
+    // outside 0x20-0x7E is malformed; a changed hint byte fails the MIC.
+    const Bytes good = unhex(JOIN_HINT_VECTORS[2].frame);  // "ESPHOME lora-door-rc52"
+    FrameHeader fh;
+    Bytes back(FRAME_MAX);
+    size_t back_len = 0;
+    for (uint8_t bad : {uint8_t(31), uint8_t(255)}) {
+      Bytes w = good;
+      w[FRAME_HEADER] = bad;
+      CHECK(open_frame(root, w.data(), w.size(), fh, back.data(), back_len) == OpenResult::BAD_FRAME);
+    }
+    Bytes shrt(good.begin(), good.begin() + FRAME_HEADER + 1 + good[FRAME_HEADER] + FRAME_MIC);
+    CHECK(open_frame(root, shrt.data(), shrt.size(), fh, back.data(), back_len) == OpenResult::BAD_FRAME);
+    for (uint8_t bad : {uint8_t(0x1B), uint8_t(0x0A), uint8_t(0x7F), uint8_t(0xC3)}) {
+      Bytes w = good;
+      w[FRAME_HEADER + 1 + 8] = bad;
+      CHECK(open_frame(root, w.data(), w.size(), fh, back.data(), back_len) == OpenResult::BAD_FRAME);
+    }
+    Bytes flipped = good;
+    flipped[FRAME_HEADER + 2] ^= 0x01;
+    CHECK(open_frame(root, flipped.data(), flipped.size(), fh, back.data(), back_len) == OpenResult::BAD_MIC);
+  }
+
   // Out of range lengths are refused before any crypto (02 section 3).
   Bytes big(PAYLOAD_MAX + 1, 0), frame(FRAME_MAX + 8);
   size_t len;
@@ -618,6 +688,10 @@ struct Rig {
     std::memcpy(this->cfg.dev_eui, eui.data(), 8);
     std::memcpy(this->cfg.k_root, k.data(), 16);
     this->cfg.heartbeat_minutes = 30;
+    // The vector JOIN's hint (spec/vectors frame-v1.json).
+    this->cfg.join_hint_len = uint8_t(make_join_hint("CS.CONTACT-1", "Front door", this->cfg.join_hint));
+    // Tests that want the join window at boot (04 section 4.5) turn it on.
+    this->cfg.join_window_at_boot = false;
   }
 
   // A power-on: RAM state goes, storage and the RTC (unless lost) stay.
@@ -649,7 +723,7 @@ struct Rig {
       CHECK(this->core->set_state(r));
     if (snap && this->core->resume(w))
       return true;
-    this->core->begin();
+    this->core->begin(false);  // as the platform does after a wake
     return false;
   }
 
@@ -1216,7 +1290,8 @@ static void test_factory_reset() {
     uint32_t counter = rig.storage.u32(Blob::COUNTER);
     rig.core->factory_reset();
     CHECK(rig.saw(SensorEvent::FACTORY_RESET));
-    CHECK(rig.core->state() == PairingState::UNPAIRED);
+    // 04 section 4.5: a join window opens when the reset completes.
+    CHECK(rig.core->state() == PairingState::JOINING && rig.core->join_window_open());
     CHECK(rig.core->root_floor() == 0);
     CHECK(rig.core->session_floor() == 0);
     CHECK(rig.core->session_key() == nullptr);
@@ -1225,13 +1300,17 @@ static void test_factory_reset() {
     CHECK(!rig.storage.has(Blob::SESSION_FLOOR));
     CHECK(!rig.storage.has(Blob::SETTINGS));
     CHECK(rig.storage.u32(Blob::COUNTER) == counter);
-    CHECK(!rig.core->hold() && !rig.core->exchanging());
+    CHECK(!rig.core->exchanging());
     rig.clock.step_us = 0;
 
-    // Nothing is sent until the button, and then a KEY_EXCHANGE with root counter 1 is accepted.
+    // The window's JOINs stop when it ends; then a KEY_EXCHANGE with root counter 1 is accepted.
     size_t n = rig.radio.sent.size();
     rig.run(3600 * S);
-    CHECK(rig.radio.sent.size() == n);
+    CHECK(rig.radio.sent.size() > n);
+    for (size_t i = n; i < rig.radio.sent.size(); i++)
+      CHECK(type_of(rig.radio.sent[i]) == T_JOIN && fcnt_of(rig.radio.sent[i]) == fcnt_of(rig.radio.sent[n]));
+    CHECK(rig.core->state() == PairingState::UNPAIRED && !rig.core->hold());
+    n = rig.radio.sent.size();
     rig.boot();
     CHECK(rig.core->state() == PairingState::UNPAIRED);
     Bytes s_priv(32, 0x77), v_priv(32, 0x66), v_pub(32), s_pub(32);
@@ -1265,15 +1344,20 @@ static void test_join_unanswered() {
   rig.boot();
   rig.random.keys.push_back(unhex(V_SENSOR_EPHEMERAL_PRIVATE));
   rig.core->short_press();
+  // The 08 section 5 schedule, and the window still open (04 section 4.5).
   rig.run(60 * S);
   CHECK(rig.radio.sent.size() == 4);
+  CHECK(rig.core->state() == PairingState::JOINING && rig.core->join_window_open());
+  rig.run(640 * S);
+  const size_t n = rig.radio.sent.size();
+  CHECK(n > 4);
   for (const Tx &t : rig.radio.sent)
     CHECK(hex(t.frame) == fv("join").frame);
-  // 04 section 4.4: back to UNPAIRED, and a new press uses a new key pair.
+  // 04 section 4.4: back to UNPAIRED once the window ends, and a new press uses a new key pair.
   CHECK(rig.core->state() == PairingState::UNPAIRED);
   CHECK(rig.saw(SensorEvent::PAIRING_FAILED));
   rig.core->short_press();
-  const Tx &again = rig.wait_tx(5);
+  const Tx &again = rig.wait_tx(n + 1);
   CHECK(type_of(again) == T_JOIN);
   CHECK(fcnt_of(again) == 2);
   CHECK(Bytes(again.frame.begin() + 14, again.frame.end()) !=
@@ -1313,15 +1397,20 @@ static void test_session_first_unanswered() {
 }
 
 static void test_pairing_button_and_leave_mid_pairing() {
-  // 04 section 4.5: a short press in JOINING or SESSION changes nothing.
+  // 04 section 4.5: a short press in JOINING before the answer restarts the window (no
+  // retransmission inside its receive windows); after the answer, and in SESSION, nothing.
   Rig rig;
   rig.boot();
   rig.random.keys.push_back(unhex(V_SENSOR_EPHEMERAL_PRIVATE));
   rig.core->short_press();
   const Tx &join = rig.wait_tx(1);
   rig.core->short_press();
-  CHECK(rig.core->state() == PairingState::JOINING);
+  CHECK(rig.core->state() == PairingState::JOINING && rig.core->join_window_open());
+  CHECK(std::count(rig.events.begin(), rig.events.end(), SensorEvent::PAIRING_STARTED) == 2);
   CHECK(rig.in_rx1(join, unhex(fv("downlink_key_exchange").frame)) == DownlinkResult::ACCEPT);
+  CHECK(rig.radio.sent.size() == 1 && rig.core->exchanging());
+  rig.core->short_press();
+  CHECK(std::count(rig.events.begin(), rig.events.end(), SensorEvent::PAIRING_STARTED) == 2);
   rig.settle();
   CHECK(rig.core->state() == PairingState::SESSION);
   rig.core->short_press();
@@ -1347,6 +1436,228 @@ static void test_pairing_button_and_leave_mid_pairing() {
   CHECK(rig.core->root_floor() == 1);
   rig.run(3600 * S);
   CHECK(rig.radio.sent.size() == 3);
+}
+
+// ---------------------------------------------------------------- join window (04 section 4.5)
+
+static void test_window_retransmits_until_end() {
+  Rig rig;
+  rig.boot();
+  rig.random.keys.push_back(unhex(V_SENSOR_EPHEMERAL_PRIVATE));
+  rig.core->short_press();
+  rig.run(599 * S);
+  CHECK(rig.core->join_window_open() && rig.core->hold());
+  rig.run(60 * S);
+  // 4 on the 08 section 5 schedule, then one every 30-40 s to the end of 10 minutes.
+  const size_t n = rig.radio.sent.size();
+  CHECK(n >= 17 && n <= 22);
+  for (const Tx &t : rig.radio.sent)
+    CHECK(hex(t.frame) == fv("join").frame);
+  for (size_t i = 4; i < n; i++) {
+    const uint64_t gap = rig.radio.sent[i].start_us - rig.radio.sent[i - 1].done_us;
+    CHECK(gap >= 30 * S && gap <= 45 * S);
+  }
+  CHECK(rig.radio.sent.back().start_us < rig.radio.sent[0].start_us + 600 * S);
+  CHECK(rig.core->state() == PairingState::UNPAIRED && rig.saw(SensorEvent::PAIRING_FAILED));
+  CHECK(!rig.core->join_window_open() && !rig.core->hold());
+  rig.run(3600 * S);
+  CHECK(rig.radio.sent.size() == n);
+}
+
+static void test_window_at_boot() {
+  Rig rig;
+  rig.cfg.join_window_at_boot = true;
+  rig.random.keys.push_back(unhex(V_SENSOR_EPHEMERAL_PRIVATE));
+  rig.boot();
+  CHECK(rig.core->state() == PairingState::JOINING && rig.core->join_window_open());
+  CHECK(rig.saw(SensorEvent::PAIRING_STARTED));
+  const Tx join = rig.wait_tx(1, 5 * S);
+  CHECK(hex(join.frame) == fv("join").frame);
+}
+
+static void test_no_window_when_paired() {
+  Rig rig;
+  pair_with_vectors(rig);
+  rig.cfg.join_window_at_boot = true;
+  const size_t n = rig.radio.sent.size();
+  rig.boot();
+  CHECK(rig.core->state() == PairingState::PAIRED && !rig.core->join_window_open());
+  const Tx boot_tx = rig.wait_tx(n + 1);
+  CHECK(type_of(boot_tx) != T_JOIN);
+  rig.run(700 * S);
+  for (size_t i = n; i < rig.radio.sent.size(); i++)
+    CHECK(type_of(rig.radio.sent[i]) != T_JOIN);
+}
+
+static void test_window_after_factory_reset() {
+  Rig rig;
+  pair_with_vectors(rig);
+  rig.run(10 * S);
+  const size_t n = rig.radio.sent.size();
+  const uint32_t last = fcnt_of(rig.radio.sent.back());
+  rig.core->factory_reset();
+  CHECK(rig.saw(SensorEvent::PAIRING_STARTED) && rig.core->join_window_open());
+  const Tx join = rig.wait_tx(n + 1, 5 * S);
+  CHECK(type_of(join) == T_JOIN && fcnt_of(join) > last);
+}
+
+static void test_wake_opens_no_window() {
+  Rig rig;
+  rig.cfg.join_window_at_boot = true;
+  rig.boot();
+  rig.run(700 * S);
+  CHECK(rig.core->state() == PairingState::UNPAIRED && !rig.core->hold());
+  const size_t n = rig.radio.sent.size();
+  CHECK(n > 0);
+  // A wake from sleep is not a boot.
+  CHECK(rig.sleep_wake(MIN));
+  CHECK(rig.core->state() == PairingState::UNPAIRED && !rig.core->join_window_open());
+  rig.run(3600 * S);
+  CHECK(rig.radio.sent.size() == n);
+}
+
+static void test_refused_wake_opens_no_window() {
+  // A wake whose warm state the core refused boots it, but is still no boot (04 section
+  // 4.5): no join window, so an unpaired sensor does not join at every wake.
+  Rig rig;
+  rig.cfg.join_window_at_boot = true;
+  rig.boot();
+  rig.run(700 * S);
+  const size_t n = rig.radio.sent.size();
+  rig.core.reset(new SensorCore(rig.cfg, rig.clock, rig.radio, rig.storage, rig.random));
+  rig.core->begin(false);
+  CHECK(rig.core->state() == PairingState::UNPAIRED && !rig.core->join_window_open());
+  rig.run(3600 * S);
+  CHECK(rig.radio.sent.size() == n);
+}
+
+static void test_press_restarts_window() {
+  Rig rig;
+  const uint64_t t0 = rig.clock.now;
+  rig.boot();
+  rig.random.keys.push_back(unhex(V_SENSOR_EPHEMERAL_PRIVATE));
+  rig.core->short_press();
+  rig.tick_to(t0 + 300 * S);
+  // Past the last transmission's receive windows and the 4 s gap (02 section 8.3).
+  while (rig.radio.busy || rig.clock.now < rig.radio.sent.back().done_us + 4 * S)
+    rig.run(S);
+  const size_t n = rig.radio.sent.size();
+  const uint64_t pressed = rig.clock.now;
+  rig.core->short_press();
+  rig.run(S);
+  CHECK(rig.radio.sent.size() == n + 1);
+  CHECK(hex(rig.radio.sent.back().frame) == fv("join").frame);
+  // The window now ends 10 minutes after the press, not after the first one.
+  rig.tick_to(t0 + 610 * S);
+  CHECK(!rig.saw(SensorEvent::PAIRING_FAILED) && rig.core->join_window_open());
+  rig.tick_to(pressed + 599 * S);
+  CHECK(!rig.saw(SensorEvent::PAIRING_FAILED) && rig.core->join_window_open());
+  rig.tick_to(pressed + 660 * S);
+  CHECK(rig.saw(SensorEvent::PAIRING_FAILED) && rig.core->state() == PairingState::UNPAIRED);
+  for (const Tx &t : rig.radio.sent)
+    CHECK(hex(t.frame) == fv("join").frame && t.start_us < pressed + 600 * S);
+}
+
+static void test_press_mashing() {
+  Rig rig;
+  rig.boot();
+  rig.random.keys.push_back(unhex(V_SENSOR_EPHEMERAL_PRIVATE));
+  rig.core->short_press();
+  rig.wait_tx(1);
+  for (int i = 0; i < 20; i++) {
+    rig.core->short_press();
+    rig.run(S);
+  }
+  // Presses bring retransmissions forward, but never closer than 4 s (02 section 8.3).
+  CHECK(rig.radio.sent.size() >= 4);
+  for (size_t i = 1; i < rig.radio.sent.size(); i++)
+    CHECK(rig.radio.sent[i].start_us >= rig.radio.sent[i - 1].done_us + 4 * S);
+  for (const Tx &t : rig.radio.sent)
+    CHECK(hex(t.frame) == fv("join").frame);
+}
+
+static void test_window_answer_pairs() {
+  Rig rig;
+  rig.boot();
+  rig.random.keys.push_back(unhex(V_SENSOR_EPHEMERAL_PRIVATE));
+  rig.core->short_press();
+  // The code entered a few minutes in: the server answers the sixth copy (07 section 5.1).
+  const Tx sixth = rig.wait_tx(6);
+  CHECK(hex(sixth.frame) == fv("join").frame);
+  CHECK(rig.in_rx1(sixth, unhex(fv("downlink_key_exchange").frame)) == DownlinkResult::ACCEPT);
+  rig.settle();
+  CHECK(rig.core->state() == PairingState::SESSION);
+  CHECK(rig.core->session_key() && hex(rig.core->session_key(), 16) == V_K_SESSION);
+  const Tx first = rig.wait_tx(7);
+  CHECK(type_of(first) == T_HEARTBEAT_CONFIRMED);
+  Server server;
+  server.keys = session_keys(rig.core->session_key());
+  CHECK(rig.in_rx1(first, server.downlink(fcnt_of(first), V_TIME + 600)) == DownlinkResult::ACCEPT);
+  CHECK(rig.core->state() == PairingState::PAIRED && rig.saw(SensorEvent::PAIRED));
+  CHECK(!rig.saw(SensorEvent::PAIRING_FAILED));
+}
+
+static void test_window_end_during_exchange() {
+  Rig rig;
+  const uint64_t t0 = rig.clock.now;
+  rig.boot();
+  rig.random.keys.push_back(unhex(V_SENSOR_EPHEMERAL_PRIVATE));
+  rig.core->short_press();
+  // The last copies of the JOIN: one that ends after 550 s.
+  Tx late{};
+  for (size_t k = 1; k < 40; k++) {
+    late = rig.wait_tx(k);
+    if (late.done_us >= t0 + 550 * S)
+      break;
+  }
+  CHECK(late.done_us >= t0 + 550 * S && late.done_us < t0 + 600 * S);
+  CHECK(rig.in_rx1(late, unhex(fv("downlink_key_exchange").frame)) == DownlinkResult::ACCEPT);
+  CHECK(rig.core->exchanging());
+  // k_session is computed after the window's end: pairing goes on.
+  rig.clock.now = t0 + 601 * S;
+  rig.settle();
+  CHECK(rig.core->state() == PairingState::SESSION);
+  const size_t n = rig.radio.sent.size();
+  const Tx first = rig.wait_tx(n + 1);
+  CHECK(type_of(first) == T_HEARTBEAT_CONFIRMED);
+  Server server;
+  server.keys = session_keys(rig.core->session_key());
+  CHECK(rig.in_rx1(first, server.downlink(fcnt_of(first), V_TIME + 600)) == DownlinkResult::ACCEPT);
+  CHECK(rig.core->state() == PairingState::PAIRED);
+  CHECK(!rig.saw(SensorEvent::PAIRING_FAILED));
+}
+
+static void test_window_ends_before_join_sent() {
+  // A JOIN waiting for airtime when its window ends is never sent (04 section 4.5): the
+  // pairing fails, and nothing holds the board awake.
+  Rig rig;
+  rig.cfg.airtime_budget_us = 50000;  // under one JOIN
+  rig.boot();
+  rig.core->short_press();
+  rig.run(599 * S);
+  CHECK(rig.core->state() == PairingState::JOINING && rig.radio.sent.empty());
+  rig.run(10 * S);
+  CHECK(rig.core->state() == PairingState::UNPAIRED && rig.saw(SensorEvent::PAIRING_FAILED));
+  CHECK(!rig.core->hold() && !rig.core->join_window_open());
+  rig.run(3 * 3600 * S);
+  CHECK(rig.radio.sent.empty());
+}
+
+static void test_window_restart_new_join() {
+  Rig rig;
+  const uint64_t t0 = rig.clock.now;
+  rig.cfg.join_window_at_boot = true;
+  rig.random.keys.push_back(unhex(V_SENSOR_EPHEMERAL_PRIVATE));
+  rig.boot();
+  const Tx join = rig.wait_tx(1);
+  CHECK(hex(join.frame) == fv("join").frame);
+  rig.tick_to(t0 + 120 * S);
+  // A reboot opens a new window: a new key pair and a new JOIN, never the old bytes.
+  rig.boot();
+  const size_t n = rig.radio.sent.size();
+  const Tx again = rig.wait_tx(n + 1, 5 * S);
+  CHECK(type_of(again) == T_JOIN && fcnt_of(again) > fcnt_of(join));
+  CHECK(Bytes(again.frame.begin() + 14, again.frame.end()) != Bytes(join.frame.begin() + 14, join.frame.end()));
 }
 
 static void test_time_unsure_and_sync() {
@@ -1901,17 +2212,28 @@ static void test_sliced_join() {
   CHECK(k.sync_tags == 0);
   CHECK(rig.core->tag_computations() == 1);
 
-  // A press then an immediate factory reset: the key pair in progress is dropped.
+  // A press then an immediate factory reset: the key pair in progress is dropped, and
+  // the reset's join window (04 section 4.5) sends a JOIN with a fresh one.
   Rig r2;
   r2.boot();
   r2.clock.step_us = 250;
+  Bytes dropped(32, 0x21), fresh(32, 0x22), fresh_pub(32);
+  r2.random.keys.push_back(dropped);
+  r2.random.keys.push_back(fresh);
   r2.core->short_press();
   r2.core->loop();
   CHECK(r2.core->hold());
   r2.core->factory_reset();
-  CHECK(!r2.core->hold());
+  CHECK(r2.core->hold() && r2.core->join_window_open());
   r2.run(10 * S);
-  CHECK(r2.radio.sent.empty() && r2.core->key_work().jobs == 0);
+  CHECK(!r2.radio.sent.empty());
+  x25519_base(fresh_pub.data(), fresh.data());
+  KeySet root;
+  derive_keys(unhex(V_K_ROOT).data(), unhex(V_DEV_EUI).data(), root);
+  for (const Tx &t : r2.radio.sent) {
+    Opened o = open_up(root, t.frame);
+    CHECK(o.ok && type_of(t) == T_JOIN && Bytes(o.pt.begin() + 1, o.pt.end()) == fresh_pub);
+  }
 }
 
 // #117: the KEY_EXCHANGE shared secret is computed in slices after the frame is
@@ -2423,9 +2745,9 @@ static void test_deep_sleep_unpaired_and_lost_session() {
 }
 
 static void test_airtime_window_is_an_hour() {
-  // A JOIN (95 ms) spent late in a minute against a 100 ms budget.
+  // A JOIN (119 ms with its 23-byte hint) spent late in a minute against a 150 ms budget.
   Rig rig;
-  rig.cfg.airtime_budget_us = 100000;
+  rig.cfg.airtime_budget_us = 150000;
   rig.boot();
   rig.clock.now = 3600 * S + 59 * S;
   rig.random.keys.push_back(Bytes(32, 0x11));
@@ -2433,7 +2755,11 @@ static void test_airtime_window_is_an_hour() {
   Tx j = rig.wait_tx(1, 2 * S);
   rig.run(60 * S);  // retries are postponed: the budget is spent
   CHECK(rig.radio.sent.size() == 1);
-  // Not before a whole hour after the spend.
+  // The join window ends unanswered with its retries never sent (04 section 4.5); a
+  // press just before the hour is up opens another, and its JOIN waits for the budget.
+  rig.tick_to(j.start_us + 3600 * S - 2 * S);
+  CHECK(rig.radio.sent.size() == 1 && rig.core->state() == PairingState::UNPAIRED);
+  rig.core->short_press();
   rig.tick_to(j.start_us + 3600 * S - S);
   CHECK(rig.radio.sent.size() == 1);
   rig.tick_to(j.start_us + 3600 * S + 70 * S);
@@ -2508,6 +2834,64 @@ static void test_reading_first_value_after_boot() {
   CHECK(temp.changed());
 }
 
+// 08 section 11: a button press while paired is a range test; its feedback is
+// whether the confirmed uplink it caused was answered. Other uplinks give none.
+static void test_button_feedback() {
+  {  // press while paired, answered in RX1
+    Rig rig;
+    Server server = pair_with_vectors(rig);
+    size_t n = rig.radio.sent.size();
+    rig.core->short_press();
+    const Tx &t = rig.wait_tx(n + 1);
+    CHECK(type_of(t) == T_DATA_CONFIRMED);
+    CHECK(rig.in_rx1(t, server.downlink(fcnt_of(t), V_TIME + 100)) == DownlinkResult::ACCEPT);
+    CHECK(rig.saw(SensorEvent::UPLINK_ANSWERED));
+    CHECK(rig.saw(SensorEvent::BUTTON_ANSWERED));
+    CHECK(!rig.saw(SensorEvent::BUTTON_UNANSWERED));
+  }
+  {  // press while paired, never answered
+    Rig rig;
+    pair_with_vectors(rig);
+    rig.core->short_press();
+    rig.run(50 * S);
+    CHECK(rig.saw(SensorEvent::UPLINK_UNDELIVERED));
+    CHECK(rig.saw(SensorEvent::BUTTON_UNANSWERED));
+    CHECK(!rig.saw(SensorEvent::BUTTON_ANSWERED));
+  }
+  {  // a confirmed report not caused by the button gives no button feedback
+    Rig rig;
+    Server server = pair_with_vectors(rig);
+    size_t n = rig.radio.sent.size();
+    rig.core->report(true);
+    const Tx &t = rig.wait_tx(n + 1);
+    CHECK(rig.in_rx1(t, server.downlink(fcnt_of(t), V_TIME + 100)) == DownlinkResult::ACCEPT);
+    CHECK(!rig.saw(SensorEvent::BUTTON_ANSWERED));
+  }
+  {  // a press while unpaired starts pairing, no button feedback
+    Rig rig;
+    rig.boot();
+    rig.random.keys.push_back(Bytes(32, 0x33));
+    rig.core->short_press();
+    CHECK(rig.saw(SensorEvent::PAIRING_STARTED));
+    rig.run(50 * S);
+    CHECK(!rig.saw(SensorEvent::BUTTON_ANSWERED) && !rig.saw(SensorEvent::BUTTON_UNANSWERED));
+  }
+  {  // a press while another confirmed uplink awaits its answer: only the press's own uplink counts
+    Rig rig;
+    Server server = pair_with_vectors(rig);
+    size_t n = rig.radio.sent.size();
+    rig.core->report(true);
+    const Tx first = rig.wait_tx(n + 1);
+    rig.core->short_press();
+    CHECK(rig.in_rx1(first, server.downlink(fcnt_of(first), V_TIME + 100)) == DownlinkResult::ACCEPT);
+    CHECK(!rig.saw(SensorEvent::BUTTON_ANSWERED));
+    const Tx second = rig.wait_tx(n + 2);
+    CHECK(type_of(second) == T_DATA_CONFIRMED);
+    CHECK(rig.in_rx1(second, server.downlink(fcnt_of(second), V_TIME + 200)) == DownlinkResult::ACCEPT);
+    CHECK(rig.saw(SensorEvent::BUTTON_ANSWERED));
+  }
+}
+
 int main() {
   test_crypto();
   test_airtime();
@@ -2529,9 +2913,22 @@ int main() {
   test_counter_reservation();
   test_storage_failure();
   test_factory_reset();
+  test_button_feedback();
   test_join_unanswered();
   test_session_first_unanswered();
   test_pairing_button_and_leave_mid_pairing();
+  test_window_retransmits_until_end();
+  test_window_at_boot();
+  test_no_window_when_paired();
+  test_window_after_factory_reset();
+  test_wake_opens_no_window();
+  test_refused_wake_opens_no_window();
+  test_press_restarts_window();
+  test_press_mashing();
+  test_window_answer_pairs();
+  test_window_end_during_exchange();
+  test_window_restart_new_join();
+  test_window_ends_before_join_sent();
   test_time_unsure_and_sync();
   test_lost_contact();
   test_commands();

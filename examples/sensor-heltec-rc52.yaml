@@ -1,0 +1,305 @@
+# ConnectSensors contact sensor on a Heltec RadioCore RC52-62 (nRF52840 + SX1262
+# with a front-end module), US915, on a LiPo cell. No Wi-Fi, API or OTA: logs come
+# over USB, and it pairs and reports over LoRa alone.
+#
+# The same sensor as sensor-heltec-v3-deep-sleep.yaml (read that first), on nRF52:
+# - Sleep is ESPHome's timed deep_sleep, which on nRF52 idles the chip with its RAM
+#   kept. Nothing reboots: the sensor carries on where it stopped
+#   (components/cs_sensor/README.md, "nRF52"). on_sleep and on_wake switch the
+#   front-end module and the LED around it.
+# - The reed switch and USER wake it through their GPIO interrupts; nRF52 has no
+#   wakeup_pin. The timer wakes it for the next heartbeat.
+# - The board has no clock that survives a reset, so every boot sends SYNC with
+#   TIME_UNSURE and its answer sets the clock.
+# - FEM_EN and VFEM_CTRL power the radio's front-end module; with them low nothing
+#   is transmitted or heard. They are on while awake and off while asleep.
+# - The LED (P0.15) gives the feedback of spec 08 section 11: slow blink while
+#   pairing, three quick blinks when paired, one long blink when pairing failed,
+#   one quick blink when a button press was answered, two long blinks when it was
+#   not, solid for 2 s on a factory reset.
+# - Flash over USB: `esphome run` touches the port at 1200 bps and uploads through
+#   the Adafruit bootloader. The bootloader and the SoftDevice stay in place. The
+#   touch is not seen while it sleeps: press USER or RESET first, then upload.
+#
+# Wiring: reed switch between P1.06 and GND. The internal pull-up draws about
+# 250 uA while the switch is closed (door shut): fine on the bench, not for a
+# battery that should last.
+#
+# pairing_code holds this sensor's DevEUI and root key; give the same code to the
+# server (ConnectSensors in Home Assistant) to pair it.
+
+substitutions:
+  name: lora-door-rc52
+
+esphome:
+  name: ${name}
+  # For the VBUS detector read by the charging sensor.
+  includes:
+    - <hal/nrf_power.h>
+  on_boot:
+    # Below HARDWARE (800): the outputs set themselves off when they set up, so this
+    # must run after them. Above PROCESSOR (400), before the radio sets up.
+    - priority: 750
+      then:
+        - output.turn_on: fem_power
+        - output.turn_on: fem_enable
+        - output.turn_off: vbat_ctrl
+        - output.turn_off: gps_enable
+        - output.turn_off: sensor_power
+    # After every component has set up, the ADC included.
+    - priority: -100
+      then:
+        - script.execute: read_battery
+
+nrf52:
+  # Zephyr has no RC52 board. This one is also an nRF52840 with a 32 kHz crystal, USB
+  # and the ADC enabled, and it claims none of the pins used below.
+  board: croxel_cx1825
+  # The RC52 ships with the Adafruit bootloader and SoftDevice S140 6.1.1.
+  bootloader: adafruit_nrf52_sd140_v6
+  # Leaves the regulator as the bootloader set it.
+  dcdc: false
+  # Lets the 1200 bps touch reboot it into the bootloader; without it, every later
+  # upload needs a double press of RESET first.
+  dfu: true
+
+logger:
+  level: DEBUG
+
+external_components:
+  - source: github://chrisuthe/ConnectSensors@main
+    components: [cs_sensor]
+
+spi:
+  clk_pin: P0.25
+  mosi_pin: P0.22
+  miso_pin: P0.14
+
+sx126x:
+  id: lora
+  hw_version: sx1262
+  cs_pin: P0.13
+  rst_pin: P1.00
+  busy_pin: P0.24
+  dio1_pin: P0.11
+  rf_switch: true
+  tcxo_voltage: 1_8V
+  tcxo_delay: 5ms
+  modulation: LORA
+  frequency: 918.5MHz
+  bandwidth: 500_0kHz
+  spreading_factor: 9
+  coding_rate: CR_4_5
+  preamble_size: 8
+  sync_value: [0x14, 0x24]
+  crc_enable: true
+  pa_power: 20
+  rx_start: true
+
+deep_sleep:
+  id: sleeper
+  # No run_duration or sleep_duration: cs_sensor decides both.
+
+output:
+  - platform: gpio
+    id: fem_power
+    pin: P0.16
+  - platform: gpio
+    id: fem_enable
+    pin: P0.26
+  - platform: gpio
+    id: vbat_ctrl
+    pin: P0.04
+  - platform: gpio
+    id: gps_enable
+    pin: P1.09
+  - platform: gpio
+    id: sensor_power
+    pin: P0.12
+  - platform: gpio
+    id: led
+    pin: P0.15
+
+binary_sensor:
+  - platform: gpio
+    id: door
+    device_class: door
+    pin:
+      number: P1.06
+      mode:
+        input: true
+        pullup: true
+    filters:
+      - delayed_on_off: 50ms
+  - platform: gpio
+    id: pair_button
+    pin:
+      number: P1.10
+      inverted: true
+      mode:
+        input: true
+        pullup: true
+    filters:
+      - delayed_on_off: 20ms
+  # The charger's status pins reach no GPIO, but USB 5 V feeds the nRF52840's own
+  # VBUS detector. With USB in, the cell charges until the charger stops at about
+  # 4.2 V, then rests a little lower: below 4.15 V counts as charging. Close to full
+  # the guess can be wrong either way.
+  - platform: template
+    id: charging
+    lambda: |-
+      if (!id(vbat).has_state())
+        return {};
+      return nrf_power_usbregstatus_vbusdet_get(NRF_POWER) && id(vbat).state < 4.15f;
+
+sensor:
+  - platform: adc
+    id: vbat
+    pin: P0.31
+    # 390k / 100k divider on the board, powered only while read_battery runs.
+    filters:
+      - multiply: 4.9
+    update_interval: never
+  # Single-cell LiPo state of charge from the resting voltage, so the server can raise
+  # its low-battery repair (07 section 8). On USB the charger holds the cell near
+  # 4.2 V, so this reads high while charging and 100 % with no cell fitted.
+  - platform: copy
+    source_id: vbat
+    id: battery_level
+    unit_of_measurement: "%"
+    accuracy_decimals: 0
+    filters:
+      - calibrate_linear:
+          method: exact
+          datapoints:
+            - 3.27 -> 0
+            - 3.61 -> 5
+            - 3.69 -> 10
+            - 3.71 -> 15
+            - 3.73 -> 20
+            - 3.75 -> 25
+            - 3.77 -> 30
+            - 3.79 -> 35
+            - 3.80 -> 40
+            - 3.82 -> 45
+            - 3.84 -> 50
+            - 3.85 -> 55
+            - 3.87 -> 60
+            - 3.91 -> 65
+            - 3.95 -> 70
+            - 3.98 -> 75
+            - 4.02 -> 80
+            - 4.08 -> 85
+            - 4.11 -> 90
+            - 4.15 -> 95
+            - 4.20 -> 100
+      - clamp:
+          min_value: 0
+          max_value: 100
+      - round: 0
+
+script:
+  - id: read_battery
+    then:
+      - output.turn_on: vbat_ctrl
+      - delay: 10ms
+      - component.update: vbat
+      - output.turn_off: vbat_ctrl
+  - id: led_pairing
+    mode: restart
+    then:
+      # A factory reset opens a join window at once: let the reset's light finish first.
+      - wait_until:
+          not:
+            script.is_running: led_reset
+      # 30 seconds of blinking, not the join window's 10 minutes; each press restarts it.
+      - repeat:
+          count: 30
+          then:
+            - output.turn_on: led
+            - delay: 500ms
+            - output.turn_off: led
+            - delay: 500ms
+  - id: led_paired
+    mode: restart
+    then:
+      - repeat:
+          count: 3
+          then:
+            - output.turn_on: led
+            - delay: 100ms
+            - output.turn_off: led
+            - delay: 100ms
+  - id: led_failed
+    mode: restart
+    then:
+      - output.turn_on: led
+      - delay: 1000ms
+      - output.turn_off: led
+  - id: led_answered
+    mode: restart
+    then:
+      - output.turn_on: led
+      - delay: 100ms
+      - output.turn_off: led
+  - id: led_unanswered
+    mode: restart
+    then:
+      - repeat:
+          count: 2
+          then:
+            - output.turn_on: led
+            - delay: 1000ms
+            - output.turn_off: led
+            - delay: 500ms
+  - id: led_reset
+    mode: restart
+    then:
+      - output.turn_on: led
+      - delay: 2000ms
+      - output.turn_off: led
+
+cs_sensor:
+  id: cs
+  radio_id: lora
+  region: US915
+  pairing_code: !secret cs_rc52_pairing_code
+  heartbeat: 60min
+  firmware_version: "0.1.0"
+  pairing_button: pair_button
+  battery: battery_level
+  battery_voltage: vbat
+  charging: charging
+  deep_sleep_id: sleeper
+  pairing_window: 60s
+  readings:
+    - channel: 0
+      kind: contact
+      binary_sensor: door
+      confirmed: true
+  on_pairing_started:
+    - script.execute: led_pairing
+  on_paired:
+    - script.stop: led_pairing
+    - script.execute: led_paired
+  on_pairing_failed:
+    - script.stop: led_pairing
+    - script.execute: led_failed
+  on_factory_reset:
+    - script.stop: led_pairing
+    - script.execute: led_reset
+  on_button_answered:
+    - script.execute: led_answered
+  on_button_unanswered:
+    - script.execute: led_unanswered
+  # The component stays awake while feedback plays, so a sleep only cuts a pattern
+  # that has run for seconds (the pairing blink, which carries on after the wake).
+  on_sleep:
+    - output.turn_off: led
+    - output.turn_off: fem_enable
+    - output.turn_off: fem_power
+    - output.turn_off: vbat_ctrl
+  on_wake:
+    - output.turn_on: fem_power
+    - output.turn_on: fem_enable
+    - script.execute: read_battery

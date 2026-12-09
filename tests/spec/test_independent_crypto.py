@@ -90,14 +90,24 @@ def main() -> int:
     for c in v["frames"]:
         frame = bytes.fromhex(c["frame"])
         ccm = AESCCM(keys[c["keys"]], tag_length=8)
-        n, hdr = frame_nonce(eui, frame), frame[:14]
+        # 02 sections 7 and 11.1: a JOIN's associated data runs through hint_len and the hint.
+        aad_len = 15 + frame[14] if frame[1] & 0x0F == 0x5 else 14
+        n, hdr = frame_nonce(eui, frame), frame[:aad_len]
         try:
-            pt = ccm.decrypt(n, frame[14:], hdr)
+            pt = ccm.decrypt(n, frame[aad_len:], hdr)
         except InvalidTag:
             pt = None
         ok = pt is not None and pt.hex() == c["plaintext"] and hdr + ccm.encrypt(n, pt, hdr) == frame
         ok = ok and struct.unpack(">I", frame[10:14])[0] == c["fcnt"] and frame[1] == 0x10 | c["type"]
         check(ok, f"AES-CCM frame {c['name']}")
+    for c in v["join_hints"]:
+        frame = bytes.fromhex(c["frame"])
+        hint = bytes.fromhex(c["hint"])
+        ccm = AESCCM(root_enc, tag_length=8)
+        aad = frame[:15 + len(hint)]
+        ok = frame[14] == len(hint) and frame[15:15 + len(hint)] == hint and len(frame) == 56 + len(hint)
+        ok = ok and ccm.decrypt(frame_nonce(eui, frame), frame[15 + len(hint):], aad).hex() == c["plaintext"]
+        check(ok, f"AES-CCM JOIN {c['name']}")
 
     # The wrong-direction vector opens only with the other direction byte.
     wd = next(bytes.fromhex(c["frame"]) for c in v["invalid"] if c["name"] == "wrong_direction")

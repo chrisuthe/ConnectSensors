@@ -37,6 +37,9 @@ from ._csframe import (  # noqa: E402
     EPOCH_SECONDS,
     FRAME_MEMORY_MS,
     HEADER_LEN,
+    JOIN_ANSWER_GAP_MS,
+    JOIN_HINT_MAX,
+    JOIN_MEMORY_MS,
     JOIN_STALL_RETRANSMISSIONS,
     KINDS,
     M_DOWNLINK,
@@ -104,6 +107,8 @@ from ._csframe import (  # noqa: E402
     identify_route,
     is_bootstrap,
     is_downlink,
+    join_hint,
+    join_hint_of,
     keys_from,
     normal_tag,
     open_envelope,
@@ -176,7 +181,7 @@ from ._csframe import (  # noqa: E402
     uncbor,
 )
 
-__version__ = "0.4.3"
+__version__ = "0.5.0"
 
 __all__ = [
     # 01 radio profiles
@@ -235,6 +240,9 @@ __all__ = [
     "is_downlink",
     "seal",
     "open_frame",
+    "JOIN_HINT_MAX",
+    "join_hint",
+    "join_hint_of",
     "downlink_payload",
     "command",
     # 03 payload
@@ -288,6 +296,8 @@ __all__ = [
     "MERGE_WINDOW_MS",
     "FRAME_MEMORY_MS",
     "MAX_ANSWERS_AGAIN",
+    "JOIN_MEMORY_MS",
+    "JOIN_ANSWER_GAP_MS",
     "frame_key",
     # 09 federation: encoding and message schemas
     "cbor",

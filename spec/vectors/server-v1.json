@@ -190,7 +190,206 @@
         "counter": "duplicate",
         "answer": false
       }
-    ]
+    ],
+    "join": {
+      "join_memory_ms": 600000,
+      "join_answer_gap_ms": 4000,
+      "first_accepted": 0,
+      "frame": "c515222b42cec0e14ae7000000011743532e434f4e544143542d312046726f6e7420646f6f72fda8f887c89ecaf10686a841d3c606aed6339a169ce07fa74501e9c6eab012cbfc9ca05b48650d1fd3",
+      "note": "join from frame-v1.json (fcnt 1)",
+      "sequence": [
+        {
+          "arrived_ms": 0,
+          "age_ms": 0,
+          "note": "original",
+          "result": "transmission",
+          "counter": "accept",
+          "answer": true
+        },
+        {
+          "arrived_ms": 60,
+          "age_ms": 0,
+          "note": "second proxy, same transmission",
+          "result": "copy"
+        },
+        {
+          "arrived_ms": 2100,
+          "age_ms": 0,
+          "note": "a press retransmission 2.1 s after the answer: not answered, under the 4 s gap",
+          "result": "transmission",
+          "counter": "duplicate",
+          "answer": false
+        },
+        {
+          "arrived_ms": 4200,
+          "age_ms": 0,
+          "note": "answered again: 4 s since the last answer",
+          "result": "transmission",
+          "counter": "duplicate",
+          "answer": true
+        },
+        {
+          "arrived_ms": 34000,
+          "age_ms": 0,
+          "note": "window retransmission: answered again, no count cap",
+          "result": "transmission",
+          "counter": "duplicate",
+          "answer": true
+        },
+        {
+          "arrived_ms": 64000,
+          "age_ms": 0,
+          "note": "window retransmission: answered again, no count cap",
+          "result": "transmission",
+          "counter": "duplicate",
+          "answer": true
+        },
+        {
+          "arrived_ms": 94000,
+          "age_ms": 0,
+          "note": "window retransmission: answered again, no count cap",
+          "result": "transmission",
+          "counter": "duplicate",
+          "answer": true
+        },
+        {
+          "arrived_ms": 124000,
+          "age_ms": 0,
+          "note": "window retransmission: answered again, no count cap",
+          "result": "transmission",
+          "counter": "duplicate",
+          "answer": true
+        },
+        {
+          "arrived_ms": 154000,
+          "age_ms": 0,
+          "note": "window retransmission: answered again, no count cap",
+          "result": "transmission",
+          "counter": "duplicate",
+          "answer": true
+        },
+        {
+          "arrived_ms": 184000,
+          "age_ms": 0,
+          "note": "window retransmission: answered again, no count cap",
+          "result": "transmission",
+          "counter": "duplicate",
+          "answer": true
+        },
+        {
+          "arrived_ms": 214000,
+          "age_ms": 0,
+          "note": "window retransmission: answered again, no count cap",
+          "result": "transmission",
+          "counter": "duplicate",
+          "answer": true
+        },
+        {
+          "arrived_ms": 244000,
+          "age_ms": 0,
+          "note": "window retransmission: answered again, no count cap",
+          "result": "transmission",
+          "counter": "duplicate",
+          "answer": true
+        },
+        {
+          "arrived_ms": 274000,
+          "age_ms": 0,
+          "note": "window retransmission: answered again, no count cap",
+          "result": "transmission",
+          "counter": "duplicate",
+          "answer": true
+        },
+        {
+          "arrived_ms": 304000,
+          "age_ms": 0,
+          "note": "window retransmission: answered again, no count cap",
+          "result": "transmission",
+          "counter": "duplicate",
+          "answer": true
+        },
+        {
+          "arrived_ms": 334000,
+          "age_ms": 0,
+          "note": "window retransmission: answered again, no count cap",
+          "result": "transmission",
+          "counter": "duplicate",
+          "answer": true
+        },
+        {
+          "arrived_ms": 364000,
+          "age_ms": 0,
+          "note": "window retransmission: answered again, no count cap",
+          "result": "transmission",
+          "counter": "duplicate",
+          "answer": true
+        },
+        {
+          "arrived_ms": 394000,
+          "age_ms": 0,
+          "note": "window retransmission: answered again, no count cap",
+          "result": "transmission",
+          "counter": "duplicate",
+          "answer": true
+        },
+        {
+          "arrived_ms": 424000,
+          "age_ms": 0,
+          "note": "window retransmission: answered again, no count cap",
+          "result": "transmission",
+          "counter": "duplicate",
+          "answer": true
+        },
+        {
+          "arrived_ms": 454000,
+          "age_ms": 0,
+          "note": "window retransmission: answered again, no count cap",
+          "result": "transmission",
+          "counter": "duplicate",
+          "answer": true
+        },
+        {
+          "arrived_ms": 484000,
+          "age_ms": 0,
+          "note": "window retransmission: answered again, no count cap",
+          "result": "transmission",
+          "counter": "duplicate",
+          "answer": true
+        },
+        {
+          "arrived_ms": 514000,
+          "age_ms": 0,
+          "note": "window retransmission: answered again, no count cap",
+          "result": "transmission",
+          "counter": "duplicate",
+          "answer": true
+        },
+        {
+          "arrived_ms": 544000,
+          "age_ms": 0,
+          "note": "window retransmission: answered again, no count cap",
+          "result": "transmission",
+          "counter": "duplicate",
+          "answer": true
+        },
+        {
+          "arrived_ms": 574000,
+          "age_ms": 0,
+          "note": "window retransmission: answered again, no count cap",
+          "result": "transmission",
+          "counter": "duplicate",
+          "answer": true
+        },
+        {
+          "arrived_ms": 1174001,
+          "age_ms": 0,
+          "note": "JOIN_MEMORY_MS after the latest transmission: forgotten, so a later copy is a replay and not answered",
+          "result": "transmission",
+          "counter": "duplicate",
+          "answer": false
+        }
+      ]
+    }
   },
   "dl_ack": {
     "first_accepted": 17,
@@ -358,7 +557,7 @@
     "sequence": [
       {
         "event": "join",
-        "join": "c515222b42cec0e14ae700000001fda8f887c89ecaf10686a841d3c606aed6339a169ce07fa74501e9c6eab012cbfc7b749c1e82380318",
+        "join": "c515222b42cec0e14ae7000000011743532e434f4e544143542d312046726f6e7420646f6f72fda8f887c89ecaf10686a841d3c606aed6339a169ce07fa74501e9c6eab012cbfc9ca05b48650d1fd3",
         "server_ephemeral_private": "b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b1",
         "server_time": 1795226400,
         "note": "first JOIN: new exchange (frame-v1.json downlink_key_exchange)",
@@ -370,7 +569,7 @@
       },
       {
         "event": "join",
-        "join": "c515222b42cec0e14ae700000001fda8f887c89ecaf10686a841d3c606aed6339a169ce07fa74501e9c6eab012cbfc7b749c1e82380318",
+        "join": "c515222b42cec0e14ae7000000011743532e434f4e544143542d312046726f6e7420646f6f72fda8f887c89ecaf10686a841d3c606aed6339a169ce07fa74501e9c6eab012cbfc9ca05b48650d1fd3",
         "server_ephemeral_private": null,
         "server_time": null,
         "note": "retry 1: the cached frame, byte for byte",
@@ -382,7 +581,7 @@
       },
       {
         "event": "join",
-        "join": "c515222b42cec0e14ae700000001fda8f887c89ecaf10686a841d3c606aed6339a169ce07fa74501e9c6eab012cbfc7b749c1e82380318",
+        "join": "c515222b42cec0e14ae7000000011743532e434f4e544143542d312046726f6e7420646f6f72fda8f887c89ecaf10686a841d3c606aed6339a169ce07fa74501e9c6eab012cbfc9ca05b48650d1fd3",
         "server_ephemeral_private": null,
         "server_time": null,
         "note": "retry 2",
@@ -394,7 +593,7 @@
       },
       {
         "event": "join",
-        "join": "c515222b42cec0e14ae700000001fda8f887c89ecaf10686a841d3c606aed6339a169ce07fa74501e9c6eab012cbfc7b749c1e82380318",
+        "join": "c515222b42cec0e14ae7000000011743532e434f4e544143542d312046726f6e7420646f6f72fda8f887c89ecaf10686a841d3c606aed6339a169ce07fa74501e9c6eab012cbfc9ca05b48650d1fd3",
         "server_ephemeral_private": null,
         "server_time": null,
         "note": "retry 3, the sensor's last: answered, and the exchange is reported stalled",
@@ -406,7 +605,7 @@
       },
       {
         "event": "join",
-        "join": "c515222b42cec0e14ae70000000245a16880986cc7254344586adc382e989309d64fd6214cca141af200a8861fc4b60ca15f89956c2da2",
+        "join": "c515222b42cec0e14ae7000000021743532e434f4e544143542d312046726f6e7420646f6f7245a16880986cc7254344586adc382e989309d64fd6214cca141af200a8861fc4b6f70be334cad1e4f0",
         "server_ephemeral_private": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
         "server_time": 1795226520,
         "note": "button pressed again: new sensor_pub, next root value",
@@ -418,7 +617,7 @@
       },
       {
         "event": "join",
-        "join": "c515222b42cec0e14ae70000000245a16880986cc7254344586adc382e989309d64fd6214cca141af200a8861fc4b60ca15f89956c2da2",
+        "join": "c515222b42cec0e14ae7000000021743532e434f4e544143542d312046726f6e7420646f6f7245a16880986cc7254344586adc382e989309d64fd6214cca141af200a8861fc4b6f70be334cad1e4f0",
         "server_ephemeral_private": null,
         "server_time": null,
         "note": "retry 1 of the new JOIN: same frame, same k_session",
@@ -434,7 +633,7 @@
       },
       {
         "event": "join",
-        "join": "c51556064cdf361e5da10000004218c24185d62f7c4a7ab165e483781a92f96f9748d4006e88d048d37924dee81f17d289267f421c0ca4",
+        "join": "c51556064cdf361e5da1000000421743532e434f4e544143542d312046726f6e7420646f6f7218c24185d62f7c4a7ab165e483781a92f96f9748d4006e88d048d37924dee81f1795ca9c00a111b1cd",
         "server_ephemeral_private": "b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3",
         "server_time": 1795312800,
         "note": "re-paired a day later: the root counter continues",
@@ -524,7 +723,7 @@
         "name": "join",
         "note": "JOIN of a device being paired: never in the table, so trial decryption",
         "local": true,
-        "frame": "c515222b42cec0e14ae700000001fda8f887c89ecaf10686a841d3c606aed6339a169ce07fa74501e9c6eab012cbfc7b749c1e82380318",
+        "frame": "c515222b42cec0e14ae7000000011743532e434f4e544143542d312046726f6e7420646f6f72fda8f887c89ecaf10686a841d3c606aed6339a169ce07fa74501e9c6eab012cbfc9ca05b48650d1fd3",
         "route": "fallback",
         "devices": []
       },
