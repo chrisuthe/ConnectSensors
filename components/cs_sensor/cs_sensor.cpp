@@ -44,6 +44,7 @@ static constexpr uint32_t MIN_VALID_UNIX = 1735689600;
 static constexpr uint64_t WAKE_EARLY_US = 1500000;
 // Awake time after a sleep, for a debounce filter to deliver the edge that ended it.
 static constexpr uint64_t WAKE_SETTLE_US = 1000000;
+static constexpr uint64_t BATTERY_WAIT_US = 100000;
 #endif
 
 // ======================================================================== platform
@@ -784,6 +785,11 @@ void CSSensor::loop() {
   }
 
   this->take_readings_(now);
+#ifdef USE_ZEPHYR
+  if (std::all_of(this->readings_.begin(), this->readings_.end(),
+                  [](const ReadingSource &r) { return r.channel != 0xFF || r.has_value; }))
+    this->core_->defer_heartbeat_until(0);
+#endif
   this->handle_button_(now);
   this->core_->loop();
   this->log_key_work_();
@@ -837,6 +843,13 @@ bool CSSensor::maybe_sleep_(uint64_t now) {
            early ? "by a pin" : "by the timer");
   // After every sleep: an edge in its last moments looks like the timer.
   this->awake_until_us_ = back + WAKE_SETTLE_US;
+  // Arm before on_wake: even synchronous publications count. The core keeps
+  // the last values for a missing source or an urgent report during the wait.
+  for (auto &src : this->readings_) {
+    if (src.channel == 0xFF)
+      src.has_value = false;
+  }
+  this->core_->defer_heartbeat_until(back + BATTERY_WAIT_US);
   // Before the next pass, so on_wake can power the radio's front end first.
   this->event_callbacks_.call(GlueEvent::WAKE);
   return true;

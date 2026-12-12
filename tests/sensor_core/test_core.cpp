@@ -2622,6 +2622,48 @@ static void test_factory_reset_without_erase() {
   CHECK(again.session_key() == nullptr);
 }
 
+static void test_retained_wake_heartbeat() {
+  enum Scenario { FRESH, TIMEOUT, CONTACT, PRESS };
+  for (auto scenario : {FRESH, TIMEOUT, CONTACT, PRESS}) {
+    Rig rig;
+    Server server = pair_with_vectors(rig);
+    CHECK(rig.core->set_state(battery(90)));
+    rig.run(10 * S);
+    const size_t n = rig.radio.sent.size();
+    const uint64_t due = rig.core->next_wake_us(false);
+    rig.clock.now = due;  // RAM retained, timer returned exactly on time
+    const uint64_t timeout = due + 100 * MS;
+    rig.core->defer_heartbeat_until(timeout);
+    rig.core->loop();
+    CHECK(rig.radio.sent.size() == n);
+    CHECK(rig.core->next_wake_us(false) == timeout);
+    rig.clock.now += 10 * MS;
+    if (scenario == FRESH) {
+      CHECK(rig.core->set_state(battery(80)));
+      CHECK(rig.core->set_state(Reading::u16(0xFF, 0x42, 3800)));
+      CHECK(rig.core->set_state(Reading::u8(0xFF, 0x0B, 1)));
+      rig.core->defer_heartbeat_until(0);
+    } else if (scenario == CONTACT) {
+      CHECK(rig.core->set_state(contact(0)));
+      rig.core->report(false);
+    } else if (scenario == PRESS) {
+      rig.core->short_press();
+    }
+    rig.core->loop();
+    const Tx &tx = rig.wait_tx(n + 1);
+    CHECK(tx.start_us == (scenario == TIMEOUT ? timeout : due + 10 * MS));
+    if (scenario == FRESH) {
+      CHECK(type_of(tx) == T_HEARTBEAT);
+      CHECK(hex(open_up(server.keys, tx.frame).pt) == "00" "000101" "ff0750" "ff420ed8" "ff0b01");
+    } else if (scenario == TIMEOUT) {
+      CHECK(type_of(tx) == T_HEARTBEAT);
+      CHECK(hex(open_up(server.keys, tx.frame).pt) == "00" "000101" "ff075a");
+    } else {
+      CHECK(type_of(tx) == (scenario == PRESS ? T_DATA_CONFIRMED : T_DATA));
+    }
+  }
+}
+
 // A deep-sleep wake is not a boot: the counter, the clock's standing and the
 // heartbeat schedule carry on (components/cs_sensor/README.md, "Deep sleep").
 static void test_deep_sleep_resume() {
@@ -2954,6 +2996,7 @@ int main() {
   test_firmware_until_delivered();
   test_factory_reset_without_erase();
   test_airtime_window_is_an_hour();
+  test_retained_wake_heartbeat();
   test_deep_sleep_resume();
   test_deep_sleep_unpaired_and_lost_session();
   test_reading_first_value_after_boot();

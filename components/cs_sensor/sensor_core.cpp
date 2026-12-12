@@ -1096,8 +1096,8 @@ uint64_t SensorCore::next_wake_us(bool precompute) const {
   if (this->state_ == PairingState::PAIRED && !this->stopped_ && this->counter_ok_) {
     if (this->want_pending_hb_ && this->pending_hb_at_us_ < t)
       t = this->pending_hb_at_us_;
-    if (this->hb_armed_ && this->next_hb_us_ < t)
-      t = this->next_hb_us_;
+    if (this->hb_armed_)
+      t = std::min(t, std::max(this->next_hb_us_, this->hb_not_before_us_));
   }
   if (t != UINT64_MAX && this->tx_blocked_until_us_ > t)
     t = this->tx_blocked_until_us_;
@@ -1219,7 +1219,7 @@ void SensorCore::start_next_(uint64_t now) {
       this->want_pending_hb_ = false;
     return;
   }
-  if (this->hb_armed_ && now >= this->next_hb_us_) {
+  if (this->hb_armed_ && now >= std::max(this->next_hb_us_, this->hb_not_before_us_)) {
     uint64_t confirm_us = uint64_t(this->config_.confirm_interval_s) * 1000000;
     if (confirm_us > MAX_CONFIRMED_GAP_US)
       confirm_us = MAX_CONFIRMED_GAP_US;
