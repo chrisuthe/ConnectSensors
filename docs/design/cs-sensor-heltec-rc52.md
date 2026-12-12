@@ -226,9 +226,9 @@ is the production instance, not `ha-dev`).
   already set up SPI on this board.
 - **Spurious early wakes:** anything calling `wake_loop_*` (USB, logger, scheduler)
   ends the sleep. Log each wake's cause during bench work.
-- **GPIO interrupt current:** Zephyr's nRF GPIO driver may use a GPIOTE IN channel
-  for edge interrupts, which costs far more in idle than PORT/SENSE. Check, and use
-  SENSE if needed.
+- **GPIO interrupt current:** the reed switch and USER each keep a GPIOTE IN
+  channel during timed sleep. Measure the cost with a current meter (#38).
+  To compare with PORT/SENSE, set their bits in `gpio1`'s `sense-edge-mask`.
 - Front-end LNA control (P1.07): RX with it high and low.
 - Sleep current, active current, battery-life estimate against spec 08 section 10:
   need a current meter (not on the bench yet); recorded later in #38.

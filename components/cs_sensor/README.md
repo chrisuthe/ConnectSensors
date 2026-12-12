@@ -216,6 +216,20 @@ nRF52840 + SX1262). The component is the same; these parts differ from ESP32:
   and the pairing button wake it without further configuration. A debounce filter
   only delivers the edge once the loop runs again, so the component stays awake
   for one second after every sleep; keep `delayed_on_off` well under that.
+- **The reed switch (P1.06) and USER (P1.10) each keep a GPIOTE IN channel
+  during timed sleep.** ESPHome's `gpio` binary sensor defaults to both edges
+  (`esphome/components/gpio/binary_sensor/__init__.py` and `zephyr/gpio.cpp`:
+  `INTERRUPT_ANY_EDGE` becomes `GPIO_INT_EDGE_BOTH`). Timed sleep leaves the
+  interrupts armed (`deep_sleep/deep_sleep_zephyr.cpp`).
+  Zephyr's `drivers/gpio/gpio_nrfx.c` (sdk-nrf 2.9.2) uses a channel for each
+  edge-triggered input unless its bit is set in the GPIO port's `sense-edge-mask`.
+  The nRF52840 has eight channels in total (`GPIOTE_CH_NUM` in
+  `nrf52840_peripherals.h`), so at most eight such inputs, fewer if other
+  functions use channels.
+  Level interrupts use PORT/SENSE. To use it for edges too, set the pin's bit
+  in a devicetree overlay (`dts/bindings/gpio/nordic,nrf-gpio.yaml`). The
+  `croxel_cx1825` board leaves the mask unset (zero), and ESPHome has no nRF52
+  YAML option for it ([#136](https://github.com/chrisuthe/ConnectSensors/issues/136)).
 - **A sleep can end up to a second early.** ESPHome sleeps in one-second steps and
   loses a step when something else wakes the main thread. The component just
   plans again.
@@ -227,9 +241,13 @@ nRF52840 + SX1262). The component is the same; these parts differ from ESP32:
   overwrites the blobs with zeros, which load as absent.
 - **Randomness.** `random_bytes()` is `sys_rand_get()` on the nRF52's hardware RNG
   (`CONFIG_ENTROPY_DEVICE_RANDOM_GENERATOR`), and needs no seed.
-- **Flashing while it sleeps.** ESPHome handles the 1200 bps touch that enters the
-  bootloader on its main loop, which a sleep blocks. Wake the sensor first (the
-  pairing button, or RESET), then upload. An unpaired sensor sleeps for a day.
+- **Flashing while it sleeps.** Wake the sensor with USER or RESET before uploading.
+  ESPHome queues the [1200 bps touch](https://github.com/chrisuthe/ConnectSensors/issues/135)
+  for the main loop, which cannot enter the bootloader until timed sleep returns.
+  An unpaired sensor with nothing scheduled sleeps for a day.
+- **Bootloader warning.** At boot ESPHome warns for Adafruit versions below 0.11.0:
+  `Adafruit_nRF52_Bootloader version 0.9.0 has known stability issues. Please update it to 0.11.0 or newer.`
+  The RC52 example deliberately leaves the bootloader and SoftDevice as shipped.
 - **A warning at every wake.** ESPHome logs that `cs_sensor` "took a long time for
   an operation", because the sleep runs inside the component's loop. It is
   harmless.
@@ -439,8 +457,8 @@ Where the spec is silent or ambiguous, the core takes the conservative reading:
 - Flash wear on nRF52 from counter reservation: not measured. The write rate is
   the one in "Flash wear".
 - Channel activity detection before transmitting (08 section 4.3, a SHOULD).
-- Whether Zephyr's GPIO interrupts on nRF52 use GPIOTE IN channels or PORT/SENSE
-  while asleep, and what that costs in sleep current (#38).
+- The sleep-current cost of a GPIOTE IN channel on nRF52 is unmeasured.
+  It needs a current meter (#38).
 - An nRF52 example for the Seeed XIAO nRF52840 + Wio-SX1262 (#38).
 - The radio listener still takes `on_packet(const std::vector<uint8_t> &, ...)`;
   ESPHome warns that this form goes in 2027.6.0 in favour of `std::span`.

@@ -18,8 +18,9 @@
 #   one quick blink when a button press was answered, two long blinks when it was
 #   not, solid for 2 s on a factory reset.
 # - Flash over USB: `esphome run` touches the port at 1200 bps and uploads through
-#   the Adafruit bootloader. The bootloader and the SoftDevice stay in place. The
-#   touch is not seen while it sleeps: press USER or RESET first, then upload.
+#   the Adafruit bootloader. Press USER or RESET first: the touch waits for wake.
+#   At boot ESPHome warns that Adafruit bootloader 0.9.0 has known stability issues
+#   and recommends 0.11.0 or newer. We leave the bootloader and SoftDevice as shipped.
 #
 # Wiring: reed switch between P1.06 and GND. The internal pull-up draws about
 # 250 uA while the switch is closed (door shut): fine on the bench, not for a
