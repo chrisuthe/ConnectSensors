@@ -211,6 +211,12 @@ nRF52840 + SX1262). The component is the same; these parts differ from ESP32:
   `resume()`: the core, its timers and the readings carry on after the sleep, and
   the log says `Woke from deep sleep after N s, by the timer` or `by a pin`. Only a
   reset is a boot (`Started`).
+- **Refresh the battery in `on_wake`.** After every sleep, a due periodic
+  heartbeat waits for new values from each configured `battery`, `battery_voltage`
+  and `charging` source, up to 100 ms from wake. The RC52 uses 10 ms to settle
+  the divider before reading the ADC. If a source stays silent (including an
+  unchanged binary state that ESPHome suppresses), the heartbeat uses its last
+  known value at the deadline. Contact reports and button presses do not wait.
 - **Pins wake it through their interrupts.** `deep_sleep` has no `wakeup_pin` on
   nRF52. A `gpio` binary sensor's interrupt ends the sleep, so every reading input
   and the pairing button wake it without further configuration. A debounce filter

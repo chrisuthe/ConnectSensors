@@ -148,7 +148,8 @@ binary_sensor:
   - platform: template
     id: charging
     lambda: |-
-      if (!id(vbat).has_state())
+      // Do not infer charging from the previous wake while the divider settles.
+      if (id(read_battery).is_running() || !id(vbat).has_state())
         return {};
       return nrf_power_usbregstatus_vbusdet_get(NRF_POWER) && id(vbat).state < 4.15f;
 
@@ -302,4 +303,5 @@ cs_sensor:
   on_wake:
     - output.turn_on: fem_power
     - output.turn_on: fem_enable
+    # Only the periodic heartbeat waits for these readings (up to 100 ms).
     - script.execute: read_battery

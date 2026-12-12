@@ -394,6 +394,8 @@ class SensorCore {
   // or the monotonic clock did not carry on through the sleep.
   bool suspend(WarmState &out) const;
   bool resume(const WarmState &in);
+  // Hold only the periodic heartbeat while wake readings arrive. Zero releases it.
+  void defer_heartbeat_until(uint64_t at_us) { this->hb_not_before_us_ = at_us; }
   // Drives timers and windows; call often while hold() is true.
   void loop();
   // From the radio.
@@ -605,6 +607,7 @@ class SensorCore {
   uint8_t pending_hb_count_{0};
   bool hb_armed_{false};
   uint64_t next_hb_us_{0};
+  uint64_t hb_not_before_us_{0};
 
   // Readings.
   Reading state_readings_[STATE_SLOTS]{};
