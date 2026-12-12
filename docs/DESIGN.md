@@ -330,7 +330,9 @@ ESP32 a deep-sleep wake keeps the core's state in RTC memory and is not a boot
 On nRF52 the same component runs on ESPHome `dev` (2026.12 and later), first on
 the Heltec RadioCore RC52 (nRF52840 + SX1262, `examples/sensor-heltec-rc52.yaml`).
 There a timed `deep_sleep` idles with RAM kept and returns, so a sleep is not a boot
-and needs no stored state; a GPIO interrupt ends it early. On the RC52 it pairs over
+and needs no stored state; a GPIO interrupt ends it early. The reed switch and
+USER button each keep a GPIOTE IN channel during sleep because `croxel_cx1825`
+leaves `sense-edge-mask` unset. On the RC52 it pairs over
 LoRa alone, wakes on its button and gives the feedback of spec 08 section 11 on its
 LED. Sleep current, battery life and flash wear from counter reservation are still
 to be measured (#38).
@@ -367,7 +369,7 @@ to be measured (#38).
    most 4.5 ms (#38).
 5. Whether to hide `fcnt` per epoch to reduce traffic analysis.
 6. Battery life of ESPHome sensors on nRF52 against the budget in spec 08,
-   measured on hardware.
+   including the still unmeasured sleep-current cost of a GPIOTE IN channel (#38).
 7. License for code outside `spec/` (the spec is CC BY 4.0, its tools and vectors MIT).
 8. The project's domain, which fixes the lexicon NSID authority (currently the
    provisional `org.connectsensors`).
